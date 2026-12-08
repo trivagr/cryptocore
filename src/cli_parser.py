@@ -1,0 +1,133 @@
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+from pathlib import Path
+
+SUPPORTED_ALGORITHMS = ("aes",)
+SUPPORTED_MODES = ("ecb",)
+AES128_KEY_BYTES = 16
+AES128_KEY_HEX_CHARS = AES128_KEY_BYTES * 2  # 32
+
+
+class CliError(Exception):
+    """Неверные, недостающие или конфликтующие аргументы CLI."""
+
+
+@dataclass(frozen=True)
+class Config:
+
+    algorithm: str
+    mode: str
+    operation: str  # "encrypt" | "decrypt"
+    key: bytes
+    input_path: Path
+    output_path: Path
+
+    @property
+    def is_encrypt(self) -> bool:
+        return self.operation == "encrypt"
+
+
+class _ArgumentParser(argparse.ArgumentParser):
+
+    def error(self, message: str) -> None:  # type: ignore[override]
+        raise CliError(message)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = _ArgumentParser(
+        prog="cryptocore",
+        description="AES-128 ECB file encryption tool.",
+    )
+    parser.add_argument(
+        "--algorithm",
+        required=True,
+        metavar="ALGORITHM",
+        help="cipher algorithm; supported: aes",
+    )
+    parser.add_argument(
+        "--mode",
+        required=True,
+        metavar="MODE",
+        help="block cipher mode; supported: ecb",
+    )
+    operation = parser.add_mutually_exclusive_group(required=True)
+    operation.add_argument(
+        "--encrypt", action="store_true", help="encrypt the input file"
+    )
+    operation.add_argument(
+        "--decrypt", action="store_true", help="decrypt the input file"
+    )
+    parser.add_argument(
+        "--key",
+        required=True,
+        metavar="HEX",
+        help="AES-128 key as 32 hex characters (16 bytes)",
+    )
+    parser.add_argument(
+        "--input",
+        required=True,
+        dest="input_file",
+        metavar="FILE",
+        help="path to the input file",
+    )
+    parser.add_argument(
+        "--output",
+        dest="output_file",
+        metavar="FILE",
+        help="path to the output file (default: <input>.enc or <input>.dec)",
+    )
+    return parser
+
+
+def _parse_key(value: str) -> bytes:
+    if len(value) != AES128_KEY_HEX_CHARS:
+        raise CliError(
+            f"--key must be exactly {AES128_KEY_HEX_CHARS} hex characters "
+            f"({AES128_KEY_BYTES} bytes), got {len(value)}"
+        )
+    try:
+        key = bytes.fromhex(value)
+    except ValueError:
+        raise CliError("--key must be a hexadecimal string (0-9, a-f)") from None
+    if len(key) != AES128_KEY_BYTES:
+        raise CliError(f"--key must decode to {AES128_KEY_BYTES} bytes")
+    return key
+
+
+def _validate_choice(value: str, allowed: tuple[str, ...], option: str) -> str:
+    normalized = value.lower()
+    if normalized not in allowed:
+        raise CliError(
+            f"unsupported {option} '{value}'; supported: {', '.join(allowed)}"
+        )
+    return normalized
+
+
+def parse_args(argv: list[str] | None = None) -> Config:
+    args = build_parser().parse_args(argv)
+
+    algorithm = _validate_choice(args.algorithm, SUPPORTED_ALGORITHMS, "algorithm")
+    mode = _validate_choice(args.mode, SUPPORTED_MODES, "mode")
+    key = _parse_key(args.key)
+
+    operation = "encrypt" if args.encrypt else "decrypt"
+    input_path = Path(args.input_file)
+    if args.output_file:
+        output_path = Path(args.output_file)
+    else:
+        suffix = ".enc" if operation == "encrypt" else ".dec"
+        output_path = input_path.with_name(input_path.name + suffix)
+
+    if input_path.absolute() == output_path.absolute():
+        raise CliError("--output must differ from --input")
+
+    return Config(
+        algorithm=algorithm,
+        mode=mode,
+        operation=operation,
+        key=key,
+        input_path=input_path,
+        output_path=output_path,
+    )

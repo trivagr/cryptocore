@@ -1,16 +1,26 @@
-# This is a sample Python script.
+#!/usr/bin/env python3
+from __future__ import annotations
 
-# Press Shift+F10 to execute it or replace it with your code.
-# Press Double Shift to search everywhere for classes, files, tool windows, actions, and settings.
+import sys
 
-
-def print_hi(name):
-    # Use a breakpoint in the code line below to debug your script.
-    print(f'Hi, {name}')  # Press Ctrl+F8 to toggle the breakpoint.
+from src.cli_parser import CliError, parse_args
 
 
-# Press the green button in the gutter to run the script.
-if __name__ == '__main__':
-    print_hi('PyCharm')
+def main(argv: list[str] | None = None) -> int:
+    try:
+        config = parse_args(argv)
+    except CliError as exc:
+        print(f"cryptocore: error: {exc}", file=sys.stderr)
+        return 2
 
-# See PyCharm help at https://www.jetbrains.com/help/pycharm/
+    print("validated arguments (dry run; encryption is not implemented yet)")
+    print(f"  algorithm: {config.algorithm}")
+    print(f"  mode:      {config.mode}")
+    print(f"  operation: {config.operation}")
+    print(f"  input:     {config.input_path}")
+    print(f"  output:    {config.output_path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
