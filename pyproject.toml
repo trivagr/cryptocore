@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cryptocore"
+version = "0.1.0"
+description = "AES-128 ECB file encryption CLI (educational project)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "pycryptodome>=3.20",
+]
+
+[project.scripts]
+cryptocore = "main:main"
+
+[tool.setuptools]
+py-modules = ["main"]
+packages = ["src", "src.models"]

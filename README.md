@@ -17,9 +17,9 @@
 - **Python 3.10** или новее;
 - **pycryptodome** — примитив AES (режим ECB и PKCS#7 реализованы в самом проекте).
 
-## Установка
+## Установка и сборка
 
-Компиляция не требуется: проект на Python.
+Компиляция не требуется: проект на Python. Установка в editable-режиме создаёт консольную команду `cryptocore`.
 
 Windows (PowerShell):
 
@@ -27,6 +27,7 @@ Windows (PowerShell):
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
+pip install -e .
 ```
 
 Linux / macOS:
@@ -35,6 +36,7 @@ Linux / macOS:
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
+pip install -e .
 ```
 
 ## Использование
@@ -42,14 +44,16 @@ pip install -r requirements.txt
 Шифрование:
 
 ```powershell
-python main.py --algorithm aes --mode ecb --encrypt --key 000102030405060708090a0b0c0d0e0f --input plaintext.txt --output ciphertext.bin
+cryptocore --algorithm aes --mode ecb --encrypt --key 000102030405060708090a0b0c0d0e0f --input plaintext.txt --output ciphertext.bin
 ```
 
 Расшифрование:
 
 ```powershell
-python main.py --algorithm aes --mode ecb --decrypt --key 000102030405060708090a0b0c0d0e0f --input ciphertext.bin --output decrypted.txt
+cryptocore --algorithm aes --mode ecb --decrypt --key 000102030405060708090a0b0c0d0e0f --input ciphertext.bin --output decrypted.txt
 ```
+
+> Если пакет не установлен, те же команды работают как `python main.py ...`.
 
 ### Аргументы
 
@@ -80,8 +84,8 @@ python main.py --algorithm aes --mode ecb --decrypt --key 000102030405060708090a
 Шифруем файл, затем расшифровываем и сравниваем с исходным:
 
 ```powershell
-python main.py --algorithm aes --mode ecb --encrypt --key 000102030405060708090a0b0c0d0e0f --input original.txt --output encrypted.bin
-python main.py --algorithm aes --mode ecb --decrypt --key 000102030405060708090a0b0c0d0e0f --input encrypted.bin --output decrypted.txt
+cryptocore --algorithm aes --mode ecb --encrypt --key 000102030405060708090a0b0c0d0e0f --input original.txt --output encrypted.bin
+cryptocore --algorithm aes --mode ecb --decrypt --key 000102030405060708090a0b0c0d0e0f --input encrypted.bin --output decrypted.txt
 ```
 
 Windows:
@@ -116,10 +120,13 @@ python -m unittest discover -s tests -v
 ```
 cryptocore/
 ├── main.py               # точка входа: CLI -> файлы -> шифр
+├── pyproject.toml        # пакет и консольная команда cryptocore
 ├── src/
+│   ├── __init__.py
 │   ├── cli_parser.py     # разбор и валидация аргументов
 │   ├── file_io.py        # бинарное чтение/запись файлов
 │   └── models/
+│       ├── __init__.py
 │       └── ecb.py        # PKCS#7 + режим ECB
 ├── tests/
 │   ├── test_ecb.py
@@ -132,4 +139,4 @@ cryptocore/
 
 ## Статус
 
-Спринт 1: базовая реализация AES-128/ECB готова. Сейчас утилита запускается как `python main.py ...`; установка консольной команды `cryptocore` — следующий шаг (упаковка пакета).
+Спринт 1: базовая реализация AES-128/ECB готова. Пакет устанавливается, утилита запускается командой `cryptocore`.
