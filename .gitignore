@@ -1,0 +1,29 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# --- Виртуальные окружения ---
+.venv/
+venv/
+env/
+
+# --- IDE (PyCharm / VS Code) ---
+.idea/
+.vscode/
+*.iml
+
+# --- Артефакты работы утилиты ---
+*.bin
+*.enc
+*.enc.dec
+cryptocore
+cryptocore.exe
+
+# --- ОС ---
+Thumbs.db
+.DS_Store
