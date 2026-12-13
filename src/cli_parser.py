@@ -5,9 +5,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 SUPPORTED_ALGORITHMS = ("aes",)
-SUPPORTED_MODES = ("ecb",)
+SUPPORTED_MODES = ("ecb", "cbc", "cfb", "ofb", "ctr")
+
 AES128_KEY_BYTES = 16
 AES128_KEY_HEX_CHARS = AES128_KEY_BYTES * 2  # 32
+IV_BYTES = 16
+IV_HEX_CHARS = IV_BYTES * 2  # 32
 
 
 class CliError(Exception):
@@ -17,12 +20,16 @@ class CliError(Exception):
 @dataclass(frozen=True)
 class Config:
 
+
+
     algorithm: str
     mode: str
     operation: str  # "encrypt" | "decrypt"
     key: bytes
+    iv: bytes | None
     input_path: Path
     output_path: Path
+    warnings: tuple[str, ...] = ()
 
     @property
     def is_encrypt(self) -> bool:
@@ -31,14 +38,16 @@ class Config:
 
 class _ArgumentParser(argparse.ArgumentParser):
 
+
     def error(self, message: str) -> None:  # type: ignore[override]
         raise CliError(message)
 
 
 def build_parser() -> argparse.ArgumentParser:
+
     parser = _ArgumentParser(
         prog="cryptocore",
-        description="AES-128 ECB file encryption tool.",
+        description="AES-128 file encryption tool (ECB, CBC, CFB, OFB, CTR).",
     )
     parser.add_argument(
         "--algorithm",
@@ -50,7 +59,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--mode",
         required=True,
         metavar="MODE",
-        help="block cipher mode; supported: ecb",
+        help="block cipher mode; supported: ecb, cbc, cfb, ofb, ctr",
     )
     operation = parser.add_mutually_exclusive_group(required=True)
     operation.add_argument(
@@ -64,6 +73,11 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         metavar="HEX",
         help="AES-128 key as 32 hex characters (16 bytes)",
+    )
+    parser.add_argument(
+        "--iv",
+        metavar="HEX",
+        help="16-byte IV as 32 hex characters (decryption only)",
     )
     parser.add_argument(
         "--input",
@@ -82,6 +96,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _parse_key(value: str) -> bytes:
+
     if len(value) != AES128_KEY_HEX_CHARS:
         raise CliError(
             f"--key must be exactly {AES128_KEY_HEX_CHARS} hex characters "
@@ -96,7 +111,24 @@ def _parse_key(value: str) -> bytes:
     return key
 
 
+def _parse_iv(value: str) -> bytes:
+
+    if len(value) != IV_HEX_CHARS:
+        raise CliError(
+            f"--iv must be exactly {IV_HEX_CHARS} hex characters "
+            f"({IV_BYTES} bytes), got {len(value)}"
+        )
+    try:
+        iv = bytes.fromhex(value)
+    except ValueError:
+        raise CliError("--iv must be a hexadecimal string (0-9, a-f)") from None
+    if len(iv) != IV_BYTES:
+        raise CliError(f"--iv must decode to {IV_BYTES} bytes")
+    return iv
+
+
 def _validate_choice(value: str, allowed: tuple[str, ...], option: str) -> str:
+
     normalized = value.lower()
     if normalized not in allowed:
         raise CliError(
@@ -106,6 +138,7 @@ def _validate_choice(value: str, allowed: tuple[str, ...], option: str) -> str:
 
 
 def parse_args(argv: list[str] | None = None) -> Config:
+
     args = build_parser().parse_args(argv)
 
     algorithm = _validate_choice(args.algorithm, SUPPORTED_ALGORITHMS, "algorithm")
@@ -113,6 +146,19 @@ def parse_args(argv: list[str] | None = None) -> Config:
     key = _parse_key(args.key)
 
     operation = "encrypt" if args.encrypt else "decrypt"
+    warnings: list[str] = []
+    iv: bytes | None = None
+
+    if args.iv is not None:
+        if mode == "ecb":
+            warnings.append("--iv is ignored for ecb mode")
+        elif operation == "encrypt":
+            warnings.append(
+                "--iv is ignored during encryption; a random IV will be generated"
+            )
+        else:
+            iv = _parse_iv(args.iv)
+
     input_path = Path(args.input_file)
     if args.output_file:
         output_path = Path(args.output_file)
@@ -128,6 +174,8 @@ def parse_args(argv: list[str] | None = None) -> Config:
         mode=mode,
         operation=operation,
         key=key,
+        iv=iv,
         input_path=input_path,
         output_path=output_path,
+        warnings=tuple(warnings),
     )

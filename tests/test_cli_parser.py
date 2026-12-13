@@ -9,7 +9,7 @@ KEY = "000102030405060708090a0b0c0d0e0f"
 
 
 def base_args(*extra: str) -> list[str]:
-    """Обязательные аргументы без флагов операции."""
+
     return [
         "--algorithm", "aes",
         "--mode", "ecb",
@@ -76,6 +76,52 @@ class ParseArgsTest(unittest.TestCase):
         with self.assertRaises(CliError):
             parse_args(base_args())
 
+    def test_new_modes_accepted(self) -> None:
+        for mode in ("cbc", "cfb", "ofb", "ctr"):
+            with self.subTest(mode=mode):
+                args = base_args("--encrypt")
+                args[3] = mode
+                self.assertEqual(parse_args(args).mode, mode)
+
+    def test_iv_used_for_decryption(self) -> None:
+        iv = "aabbccddeeff00112233445566778899"
+        args = base_args("--decrypt", "--iv", iv)
+        args[3] = "cbc"
+        config = parse_args(args)
+        self.assertEqual(config.iv, bytes.fromhex(iv))
+        self.assertEqual(config.warnings, ())
+
+    def test_iv_is_optional_for_decryption(self) -> None:
+        args = base_args("--decrypt")
+        args[3] = "cbc"
+        self.assertIsNone(parse_args(args).iv)
+
+    def test_iv_ignored_with_warning_on_encryption(self) -> None:
+        iv = "aabbccddeeff00112233445566778899"
+        args = base_args("--encrypt", "--iv", iv)
+        args[3] = "cbc"
+        config = parse_args(args)
+        self.assertIsNone(config.iv)
+        self.assertTrue(any("ignored during encryption" in w for w in config.warnings))
+
+    def test_iv_ignored_with_warning_for_ecb(self) -> None:
+        iv = "aabbccddeeff00112233445566778899"
+        config = parse_args(base_args("--decrypt", "--iv", iv))
+        self.assertIsNone(config.iv)
+        self.assertTrue(any("ecb" in w for w in config.warnings))
+
+    def test_invalid_iv_length_rejected(self) -> None:
+        args = base_args("--decrypt", "--iv", "1234")
+        args[3] = "cbc"
+        with self.assertRaises(CliError):
+            parse_args(args)
+
+    def test_non_hex_iv_rejected(self) -> None:
+        args = base_args("--decrypt", "--iv", "z" * 32)
+        args[3] = "cbc"
+        with self.assertRaises(CliError):
+            parse_args(args)
+
     def test_unsupported_algorithm(self) -> None:
         args = base_args("--encrypt")
         args[1] = "des"
@@ -84,7 +130,7 @@ class ParseArgsTest(unittest.TestCase):
 
     def test_unsupported_mode(self) -> None:
         args = base_args("--encrypt")
-        args[3] = "cbc"
+        args[3] = "gcm"
         with self.assertRaises(CliError):
             parse_args(args)
 

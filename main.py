@@ -11,6 +11,8 @@ from src.models.ecb import CryptoError, ecb_decrypt, ecb_encrypt
 
 def run(config: Config) -> None:
 
+    if config.mode != "ecb":
+        raise CryptoError(f"mode '{config.mode}' is not implemented yet")
     data = read_file(config.input_path)
     if config.is_encrypt:
         result = ecb_encrypt(data, config.key)
@@ -26,6 +28,9 @@ def main(argv: list[str] | None = None) -> int:
     except CliError as exc:
         print(f"cryptocore: error: {exc}", file=sys.stderr)
         return 2
+
+    for message in config.warnings:
+        print(f"cryptocore: warning: {message}", file=sys.stderr)
 
     try:
         run(config)
