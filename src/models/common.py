@@ -16,6 +16,12 @@ def check_key(key: bytes) -> None:
         )
 
 
+def check_iv(iv: bytes) -> None:
+
+    if len(iv) != BLOCK_SIZE:
+        raise CryptoError(f"IV must be {BLOCK_SIZE} bytes, got {len(iv)}")
+
+
 def pkcs7_pad(data: bytes) -> bytes:
 
     data = bytes(data)
