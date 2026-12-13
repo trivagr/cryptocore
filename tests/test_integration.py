@@ -20,7 +20,7 @@ class CliIntegrationTest(unittest.TestCase):
         self._tmp_dir.cleanup()
 
     def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
-        """Запустить main.py как отдельный процесс, как это делает пользователь."""
+
         return subprocess.run(
             [sys.executable, str(MAIN), *args],
             cwd=ROOT,
@@ -101,6 +101,68 @@ class CliIntegrationTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 1)
         self.assertIn("multiple of 16", result.stderr)
+
+    def test_full_cycle_all_modes(self) -> None:
+        for mode in ("cbc", "cfb", "ofb", "ctr"):
+            for length in (0, 1, 16, 17, 37):
+                with self.subTest(mode=mode, length=length):
+                    original = self.tmp / f"{mode}_{length}_original.bin"
+                    encrypted = self.tmp / f"{mode}_{length}_encrypted.bin"
+                    decrypted = self.tmp / f"{mode}_{length}_decrypted.bin"
+                    data = bytes((i * 7) % 256 for i in range(length))
+                    original.write_bytes(data)
+
+                    encrypt = self.run_cli(
+                        "--algorithm", "aes", "--mode", mode, "--encrypt",
+                        "--key", KEY,
+                        "--input", str(original), "--output", str(encrypted),
+                    )
+                    decrypt = self.run_cli(
+                        "--algorithm", "aes", "--mode", mode, "--decrypt",
+                        "--key", KEY,
+                        "--input", str(encrypted), "--output", str(decrypted),
+                    )
+                    self.assertEqual(encrypt.returncode, 0, encrypt.stderr)
+                    self.assertEqual(decrypt.returncode, 0, decrypt.stderr)
+                    self.assertEqual(decrypted.read_bytes(), data)
+
+    def test_decrypt_with_explicit_iv(self) -> None:
+        original = self.tmp / "iv_original.bin"
+        encrypted = self.tmp / "iv_encrypted.bin"
+        ciphertext = self.tmp / "iv_ciphertext.bin"
+        decrypted = self.tmp / "iv_decrypted.bin"
+        data = bytes((i * 7) % 256 for i in range(37))
+        original.write_bytes(data)
+
+        encrypt = self.run_cli(
+            "--algorithm", "aes", "--mode", "cbc", "--encrypt",
+            "--key", KEY,
+            "--input", str(original), "--output", str(encrypted),
+        )
+        self.assertEqual(encrypt.returncode, 0, encrypt.stderr)
+
+        blob = encrypted.read_bytes()
+        iv_hex = blob[:16].hex()
+        ciphertext.write_bytes(blob[16:])
+
+        decrypt = self.run_cli(
+            "--algorithm", "aes", "--mode", "cbc", "--decrypt",
+            "--key", KEY, "--iv", iv_hex,
+            "--input", str(ciphertext), "--output", str(decrypted),
+        )
+        self.assertEqual(decrypt.returncode, 0, decrypt.stderr)
+        self.assertEqual(decrypted.read_bytes(), data)
+
+    def test_short_iv_file_returns_1(self) -> None:
+        short = self.tmp / "short.bin"
+        short.write_bytes(b"0123456789")
+        result = self.run_cli(
+            "--algorithm", "aes", "--mode", "cbc", "--decrypt",
+            "--key", KEY, "--input", str(short),
+            "--output", str(self.tmp / "out.bin"),
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("too short", result.stderr)
 
 if __name__ == "__main__":
     unittest.main()
