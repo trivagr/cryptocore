@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-import os
-
+from .csprng import generate_random_bytes
 from .models.common import BLOCK_SIZE, CryptoError
 
 IV_SIZE = BLOCK_SIZE  # 16 байт
@@ -12,7 +11,7 @@ class IVError(CryptoError):
 
 
 def generate_iv() -> bytes:
-    return os.urandom(IV_SIZE)
+    return generate_random_bytes(IV_SIZE)
 
 
 def prepend_iv(iv: bytes, ciphertext: bytes) -> bytes:

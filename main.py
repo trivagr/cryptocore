@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import sys
+from dataclasses import replace
 
 from src.cli_parser import CliError, Config, parse_args
+from src.csprng import generate_random_bytes
 from src.file_io import FileIOError, read_file, write_file
 from src.iv import generate_iv, prepend_iv, split_iv
 from src.models.cbc import cbc_decrypt, cbc_encrypt
 from src.models.cfb import cfb_decrypt, cfb_encrypt
-from src.models.common import CryptoError
+from src.models.common import AES128_KEY_SIZE, CryptoError
 from src.models.ctr import ctr_decrypt, ctr_encrypt
 from src.models.ecb import ecb_decrypt, ecb_encrypt
 from src.models.ofb import ofb_decrypt, ofb_encrypt
@@ -51,6 +53,10 @@ def _run_iv_mode(config: Config, data: bytes) -> bytes:
 
 def run(config: Config) -> None:
     data = read_file(config.input_path)
+    if config.key is None:
+        key = generate_random_bytes(AES128_KEY_SIZE)
+        print(f"[INFO] Generated random key: {key.hex()}", flush=True)
+        config = replace(config, key=key)
     if config.mode == "ecb":
         result = _run_ecb(config, data)
     else:

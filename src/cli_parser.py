@@ -25,7 +25,7 @@ class Config:
     algorithm: str
     mode: str
     operation: str  # "encrypt" | "decrypt"
-    key: bytes
+    key: bytes | None
     iv: bytes | None
     input_path: Path
     output_path: Path
@@ -70,9 +70,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--key",
-        required=True,
         metavar="HEX",
-        help="AES-128 key as 32 hex characters (16 bytes)",
+        help="AES-128 key as 32 hex characters (16 bytes); "
+             "optional for encryption (a random key is generated)",
     )
     parser.add_argument(
         "--iv",
@@ -111,6 +111,23 @@ def _parse_key(value: str) -> bytes:
     return key
 
 
+def _weak_key_reason(key: bytes) -> str | None:
+
+    if len(set(key)) == 1:
+        return "all bytes are identical"
+
+    steps = {(key[i + 1] - key[i]) % 256 for i in range(len(key) - 1)}
+    if steps == {1}:
+        return "sequential ascending bytes"
+    if steps == {255}:
+        return "sequential descending bytes"
+
+    for period in range(1, len(key) // 2 + 1):
+        if len(key) % period == 0 and key == key[:period] * (len(key) // period):
+            return f"repeating {period}-byte pattern"
+    return None
+
+
 def _parse_iv(value: str) -> bytes:
 
     if len(value) != IV_HEX_CHARS:
@@ -143,11 +160,21 @@ def parse_args(argv: list[str] | None = None) -> Config:
 
     algorithm = _validate_choice(args.algorithm, SUPPORTED_ALGORITHMS, "algorithm")
     mode = _validate_choice(args.mode, SUPPORTED_MODES, "mode")
-    key = _parse_key(args.key)
 
     operation = "encrypt" if args.encrypt else "decrypt"
     warnings: list[str] = []
     iv: bytes | None = None
+
+    key: bytes | None
+    if args.key is not None:
+        key = _parse_key(args.key)
+        weak_reason = _weak_key_reason(key)
+        if weak_reason is not None:
+            warnings.append(f"provided key looks weak: {weak_reason}")
+    elif operation == "decrypt":
+        raise CliError("--key is required for decryption")
+    else:
+        key = None
 
     if args.iv is not None:
         if mode == "ecb":
