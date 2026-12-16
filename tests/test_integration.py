@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 import tempfile
@@ -8,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = ROOT / "main.py"
-KEY = "000102030405060708090a0b0c0d0e0f"
+KEY = "3f9a7c21e4b86d05a1f2c3d4e5b60718"
 
 
 class CliIntegrationTest(unittest.TestCase):
@@ -84,7 +85,7 @@ class CliIntegrationTest(unittest.TestCase):
 
     def test_bad_arguments_return_2(self) -> None:
         result = self.run_cli(
-            "--algorithm", "aes", "--mode", "ecb", "--encrypt",
+            "--algorithm", "aes", "--mode", "ecb", "--decrypt",
             "--input", str(self.tmp / "in.bin"),
             "--output", str(self.tmp / "out.bin"),
         )
@@ -163,6 +164,59 @@ class CliIntegrationTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 1)
         self.assertIn("too short", result.stderr)
+
+    def test_weak_key_warns_but_encrypts(self) -> None:
+        original = self.tmp / "weak_original.txt"
+        encrypted = self.tmp / "weak_encrypted.bin"
+        original.write_bytes(b"weak key test")
+        result = self.run_cli(
+            "--algorithm", "aes", "--mode", "ecb", "--encrypt",
+            "--key", "00" * 16,
+            "--input", str(original), "--output", str(encrypted),
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("weak", result.stderr)
+        self.assertTrue(encrypted.exists())
+
+    def test_generated_key_encrypt_decrypt(self) -> None:
+        key_pattern = re.compile(r"^\[INFO\] Generated random key: ([0-9a-f]{32})$", re.M)
+        for mode in ("ecb", "cbc", "cfb", "ofb", "ctr"):
+            with self.subTest(mode=mode):
+                original = self.tmp / f"gen_{mode}_original.bin"
+                encrypted = self.tmp / f"gen_{mode}_encrypted.bin"
+                decrypted = self.tmp / f"gen_{mode}_decrypted.bin"
+                data = bytes((i * 7) % 256 for i in range(37))
+                original.write_bytes(data)
+
+                encrypt = self.run_cli(
+                    "--algorithm", "aes", "--mode", mode, "--encrypt",
+                    "--input", str(original), "--output", str(encrypted),
+                )
+                self.assertEqual(encrypt.returncode, 0, encrypt.stderr)
+
+                matches = key_pattern.findall(encrypt.stdout)
+                self.assertEqual(len(matches), 1, encrypt.stdout)
+                key_hex = matches[0]
+                key_bytes = bytes.fromhex(key_hex)
+                self.assertEqual(len(key_bytes), 16)
+                self.assertNotIn(key_bytes, encrypted.read_bytes())
+
+                decrypt = self.run_cli(
+                    "--algorithm", "aes", "--mode", mode, "--decrypt",
+                    "--key", key_hex,
+                    "--input", str(encrypted), "--output", str(decrypted),
+                )
+                self.assertEqual(decrypt.returncode, 0, decrypt.stderr)
+                self.assertEqual(decrypted.read_bytes(), data)
+
+    def test_decrypt_without_key_returns_2(self) -> None:
+        result = self.run_cli(
+            "--algorithm", "aes", "--mode", "ecb", "--decrypt",
+            "--input", str(self.tmp / "in.bin"),
+            "--output", str(self.tmp / "out.bin"),
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--key is required for decryption", result.stderr)
 
 if __name__ == "__main__":
     unittest.main()

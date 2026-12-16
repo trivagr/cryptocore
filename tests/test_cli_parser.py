@@ -5,7 +5,7 @@ from pathlib import Path
 
 from src.cli_parser import CliError, parse_args
 
-KEY = "000102030405060708090a0b0c0d0e0f"
+KEY = "3f9a7c21e4b86d05a1f2c3d4e5b60718"
 
 
 def base_args(*extra: str) -> list[str]:
@@ -50,9 +50,42 @@ class ParseArgsTest(unittest.TestCase):
         args[5] = KEY.upper()
         self.assertEqual(parse_args(args).key, bytes.fromhex(KEY))
 
-    def test_missing_key(self) -> None:
+    def test_weak_key_all_zeros_warns(self) -> None:
+        args = base_args("--encrypt")
+        args[5] = "00" * 16
+        config = parse_args(args)
+        self.assertTrue(any("weak" in w for w in config.warnings))
+
+    def test_weak_key_sequential_warns(self) -> None:
+        args = base_args("--encrypt")
+        args[5] = "000102030405060708090a0b0c0d0e0f"
+        config = parse_args(args)
+        self.assertTrue(any("sequential" in w for w in config.warnings))
+
+    def test_weak_key_descending_warns(self) -> None:
+        args = base_args("--encrypt")
+        args[5] = "0f0e0d0c0b0a09080706050403020100"
+        config = parse_args(args)
+        self.assertTrue(any("descending" in w for w in config.warnings))
+
+    def test_weak_key_repeating_pattern_warns(self) -> None:
+        args = base_args("--encrypt")
+        args[5] = "aabb" * 8
+        config = parse_args(args)
+        self.assertTrue(any("repeating" in w for w in config.warnings))
+
+    def test_strong_key_has_no_warnings(self) -> None:
+        config = parse_args(base_args("--encrypt"))
+        self.assertEqual(config.warnings, ())
+
+    def test_missing_key_allowed_for_encryption(self) -> None:
         args = base_args("--encrypt")
         del args[4:6]  # убираем --key и его значение
+        self.assertIsNone(parse_args(args).key)
+
+    def test_missing_key_rejected_for_decryption(self) -> None:
+        args = base_args("--decrypt")
+        del args[4:6]
         with self.assertRaises(CliError):
             parse_args(args)
 
