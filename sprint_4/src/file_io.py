@@ -41,3 +41,24 @@ def write_file(path: str | Path, data: bytes) -> None:
         raise FileIOError(f"permission denied while writing: {path}") from None
     except OSError as exc:
         raise FileIOError(f"cannot write {path}: {exc}") from exc
+
+
+def iter_file_chunks(path: str | Path, chunk_size: int = 8192):
+    path = Path(path)
+    if path.is_dir():
+        raise FileIOError(f"input path is a directory: {path}")
+    try:
+        with path.open("rb") as file:
+            while True:
+                chunk = file.read(chunk_size)
+                if not chunk:
+                    break
+                yield chunk
+    except FileNotFoundError:
+        raise FileIOError(f"input file not found: {path}") from None
+    except IsADirectoryError:
+        raise FileIOError(f"input path is a directory: {path}") from None
+    except PermissionError:
+        raise FileIOError(f"permission denied while reading: {path}") from None
+    except OSError as exc:
+        raise FileIOError(f"cannot read {path}: {exc}") from exc

@@ -5,9 +5,10 @@ from __future__ import annotations
 import sys
 from dataclasses import replace
 
-from src.cli_parser import CliError, Config, parse_args, parse_dgst_args
+from src.cli_parser import CliError, Config, DgstConfig, parse_args, parse_dgst_args
 from src.csprng import generate_random_bytes
-from src.file_io import FileIOError, read_file, write_file
+from src.file_io import FileIOError, iter_file_chunks, read_file, write_file
+from src.hash import create_hash, format_digest_line
 from src.iv import generate_iv, prepend_iv, split_iv
 from src.models.cbc import cbc_decrypt, cbc_encrypt
 from src.models.cfb import cfb_decrypt, cfb_encrypt
@@ -30,6 +31,8 @@ _DECRYPT = {
     "ofb": ofb_decrypt,
     "ctr": ctr_decrypt,
 }
+
+_HASH_CHUNK_SIZE = 8192
 
 
 def _run_ecb(config: Config, data: bytes) -> bytes:
@@ -64,18 +67,46 @@ def run(config: Config) -> None:
     write_file(config.output_path, result)
 
 
+def run_dgst(config: DgstConfig) -> None:
+    hasher = create_hash(config.algorithm)
+    if config.is_stdin:
+        stream = sys.stdin.buffer
+        try:
+            while True:
+                chunk = stream.read(_HASH_CHUNK_SIZE)
+                if not chunk:
+                    break
+                hasher.update(chunk)
+        except OSError as exc:
+            raise FileIOError(f"cannot read stdin: {exc}") from exc
+    else:
+        for chunk in iter_file_chunks(config.input_name, _HASH_CHUNK_SIZE):
+            hasher.update(chunk)
+
+    line = format_digest_line(hasher.hexdigest(), config.input_name)
+    payload = (line + "\n").encode("utf-8")
+    if config.output_path is not None:
+        write_file(config.output_path, payload)
+    else:
+        sys.stdout.buffer.write(payload)
+
+
 def main(argv: list[str] | None = None) -> int:
     if argv is None:
         argv = sys.argv[1:]
 
     if argv and argv[0] == "dgst":
         try:
-            parse_dgst_args(argv[1:])
+            dgst_config = parse_dgst_args(argv[1:])
         except CliError as exc:
             print(f"cryptocore: error: {exc}", file=sys.stderr)
             return 2
-        print("cryptocore: error: dgst is not implemented yet", file=sys.stderr)
-        return 1
+        try:
+            run_dgst(dgst_config)
+        except FileIOError as exc:
+            print(f"cryptocore: error: {exc}", file=sys.stderr)
+            return 1
+        return 0
 
     try:
         config = parse_args(argv)
