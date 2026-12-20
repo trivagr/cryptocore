@@ -1,0 +1,279 @@
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+from pathlib import Path
+
+from .hash import SUPPORTED_ALGORITHMS as SUPPORTED_HASH_ALGORITHMS
+
+SUPPORTED_ALGORITHMS = ("aes",)
+SUPPORTED_MODES = ("ecb", "cbc", "cfb", "ofb", "ctr")
+
+AES128_KEY_BYTES = 16
+AES128_KEY_HEX_CHARS = AES128_KEY_BYTES * 2  # 32
+IV_BYTES = 16
+IV_HEX_CHARS = IV_BYTES * 2  # 32
+
+
+class CliError(Exception):
+    """Неверные, недостающие или конфликтующие аргументы CLI."""
+
+
+@dataclass(frozen=True)
+class Config:
+
+
+
+    algorithm: str
+    mode: str
+    operation: str  # "encrypt" | "decrypt"
+    key: bytes | None
+    iv: bytes | None
+    input_path: Path
+    output_path: Path
+    warnings: tuple[str, ...] = ()
+
+    @property
+    def is_encrypt(self) -> bool:
+        return self.operation == "encrypt"
+
+
+@dataclass(frozen=True)
+class DgstConfig:
+    algorithm: str
+    input_name: str  # путь к файлу или "-" для stdin
+    output_path: Path | None = None
+
+    @property
+    def is_stdin(self) -> bool:
+        return self.input_name == "-"
+
+
+class _ArgumentParser(argparse.ArgumentParser):
+
+
+    def error(self, message: str) -> None:  # type: ignore[override]
+        raise CliError(message)
+
+
+def build_parser() -> argparse.ArgumentParser:
+
+    parser = _ArgumentParser(
+        prog="cryptocore",
+        description="CryptoCore: AES-128 file encryption (ECB, CBC, CFB, OFB, CTR) "
+                    "and message digests (subcommand 'dgst').",
+    )
+    parser.add_argument(
+        "--algorithm",
+        required=True,
+        metavar="ALGORITHM",
+        help="cipher algorithm; supported: aes",
+    )
+    parser.add_argument(
+        "--mode",
+        required=True,
+        metavar="MODE",
+        help="block cipher mode; supported: ecb, cbc, cfb, ofb, ctr",
+    )
+    operation = parser.add_mutually_exclusive_group(required=True)
+    operation.add_argument(
+        "--encrypt", action="store_true", help="encrypt the input file"
+    )
+    operation.add_argument(
+        "--decrypt", action="store_true", help="decrypt the input file"
+    )
+    parser.add_argument(
+        "--key",
+        metavar="HEX",
+        help="AES-128 key as 32 hex characters (16 bytes); "
+             "optional for encryption (a random key is generated)",
+    )
+    parser.add_argument(
+        "--iv",
+        metavar="HEX",
+        help="16-byte IV as 32 hex characters (decryption only)",
+    )
+    parser.add_argument(
+        "--input",
+        required=True,
+        dest="input_file",
+        metavar="FILE",
+        help="path to the input file",
+    )
+    parser.add_argument(
+        "--output",
+        dest="output_file",
+        metavar="FILE",
+        help="path to the output file (default: <input>.enc or <input>.dec)",
+    )
+    return parser
+
+
+def _parse_key(value: str) -> bytes:
+
+    if len(value) != AES128_KEY_HEX_CHARS:
+        raise CliError(
+            f"--key must be exactly {AES128_KEY_HEX_CHARS} hex characters "
+            f"({AES128_KEY_BYTES} bytes), got {len(value)}"
+        )
+    try:
+        key = bytes.fromhex(value)
+    except ValueError:
+        raise CliError("--key must be a hexadecimal string (0-9, a-f)") from None
+    if len(key) != AES128_KEY_BYTES:
+        raise CliError(f"--key must decode to {AES128_KEY_BYTES} bytes")
+    return key
+
+
+def _weak_key_reason(key: bytes) -> str | None:
+
+    if len(set(key)) == 1:
+        return "all bytes are identical"
+
+    steps = {(key[i + 1] - key[i]) % 256 for i in range(len(key) - 1)}
+    if steps == {1}:
+        return "sequential ascending bytes"
+    if steps == {255}:
+        return "sequential descending bytes"
+
+    for period in range(1, len(key) // 2 + 1):
+        if len(key) % period == 0 and key == key[:period] * (len(key) // period):
+            return f"repeating {period}-byte pattern"
+    return None
+
+
+def _parse_iv(value: str) -> bytes:
+
+    if len(value) != IV_HEX_CHARS:
+        raise CliError(
+            f"--iv must be exactly {IV_HEX_CHARS} hex characters "
+            f"({IV_BYTES} bytes), got {len(value)}"
+        )
+    try:
+        iv = bytes.fromhex(value)
+    except ValueError:
+        raise CliError("--iv must be a hexadecimal string (0-9, a-f)") from None
+    if len(iv) != IV_BYTES:
+        raise CliError(f"--iv must decode to {IV_BYTES} bytes")
+    return iv
+
+
+def _validate_choice(value: str, allowed: tuple[str, ...], option: str) -> str:
+
+    normalized = value.lower()
+    if normalized not in allowed:
+        raise CliError(
+            f"unsupported {option} '{value}'; supported: {', '.join(allowed)}"
+        )
+    return normalized
+
+
+def parse_args(argv: list[str] | None = None) -> Config:
+
+    args = build_parser().parse_args(argv)
+
+    algorithm = _validate_choice(args.algorithm, SUPPORTED_ALGORITHMS, "algorithm")
+    mode = _validate_choice(args.mode, SUPPORTED_MODES, "mode")
+
+    operation = "encrypt" if args.encrypt else "decrypt"
+    warnings: list[str] = []
+    iv: bytes | None = None
+
+    key: bytes | None
+    if args.key is not None:
+        key = _parse_key(args.key)
+        weak_reason = _weak_key_reason(key)
+        if weak_reason is not None:
+            warnings.append(f"provided key looks weak: {weak_reason}")
+    elif operation == "decrypt":
+        raise CliError("--key is required for decryption")
+    else:
+        key = None
+
+    if args.iv is not None:
+        if mode == "ecb":
+            warnings.append("--iv is ignored for ecb mode")
+        elif operation == "encrypt":
+            warnings.append(
+                "--iv is ignored during encryption; a random IV will be generated"
+            )
+        else:
+            iv = _parse_iv(args.iv)
+
+    input_path = Path(args.input_file)
+    if args.output_file:
+        output_path = Path(args.output_file)
+    else:
+        suffix = ".enc" if operation == "encrypt" else ".dec"
+        output_path = input_path.with_name(input_path.name + suffix)
+
+    if input_path.absolute() == output_path.absolute():
+        raise CliError("--output must differ from --input")
+
+    return Config(
+        algorithm=algorithm,
+        mode=mode,
+        operation=operation,
+        key=key,
+        iv=iv,
+        input_path=input_path,
+        output_path=output_path,
+        warnings=tuple(warnings),
+    )
+
+
+def _validate_hash_algorithm(value: str) -> str:
+    normalized = value.lower().replace("_", "-")
+    if normalized not in SUPPORTED_HASH_ALGORITHMS:
+        raise CliError(
+            f"unsupported algorithm '{value}'; "
+            f"supported: {', '.join(SUPPORTED_HASH_ALGORITHMS)}"
+        )
+    return normalized
+
+
+def build_dgst_parser() -> argparse.ArgumentParser:
+    parser = _ArgumentParser(
+        prog="cryptocore dgst",
+        description="Compute a message digest (hash) of a file or stdin.",
+    )
+    parser.add_argument(
+        "--algorithm",
+        required=True,
+        metavar="ALGORITHM",
+        help="hash algorithm; supported: sha256, sha3-256",
+    )
+    parser.add_argument(
+        "--input",
+        required=True,
+        dest="input_file",
+        metavar="FILE",
+        help="path to the input file, or '-' for stdin",
+    )
+    parser.add_argument(
+        "--output",
+        dest="output_file",
+        metavar="FILE",
+        help="write the digest line to FILE instead of stdout",
+    )
+    return parser
+
+
+def parse_dgst_args(argv: list[str] | None = None) -> DgstConfig:
+    args = build_dgst_parser().parse_args(argv)
+
+    algorithm = _validate_hash_algorithm(args.algorithm)
+    input_name = args.input_file
+    if not input_name:
+        raise CliError("--input must not be empty")
+
+    output_path = Path(args.output_file) if args.output_file else None
+    if output_path is not None and input_name != "-":
+        if Path(input_name).absolute() == output_path.absolute():
+            raise CliError("--output must differ from --input")
+
+    return DgstConfig(
+        algorithm=algorithm,
+        input_name=input_name,
+        output_path=output_path,
+    )
