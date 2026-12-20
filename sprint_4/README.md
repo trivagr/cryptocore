@@ -316,7 +316,7 @@ fc.exe /b plain.txt decrypted_ecb.txt
 python -m unittest discover -s sprint_4/tests -t . -v
 ```
 
-Набор включает **79 тестов**. Они покрывают:
+Набор включает **111 тестов** (1 может пропускаться, если в системе нет `sha3sum`). Они покрывают:
 
 - дополнение PKCS#7 и режим ECB (включая эталонный вектор FIPS-197);
 - режимы CBC, CFB-128, OFB, CTR: round-trip, отсутствие padding у потоковых режимов, неполный последний блок;
@@ -327,7 +327,19 @@ python -m unittest discover -s sprint_4/tests -t . -v
 - разбор и валидацию аргументов CLI;
 - бинарное чтение/запись и файловые ошибки;
 - полный цикл `encrypt -> decrypt` через CLI для всех режимов;
-- совместимость с OpenSSL в обе стороны (пропускается, если OpenSSL не найден).
+- совместимость с OpenSSL в обе стороны (пропускается, если OpenSSL не найден);
+- хеширование: векторы NIST для SHA-256 и SHA3-256, пустой вход, 1 млн `a`, padding и границы блоков, потоковую обработку, лавинный эффект;
+- `dgst`: формат `HASH  PATH`, `--output`, stdin `-`, ошибки файлов, запрет аргументов шифрования, неизвестный алгоритм;
+- совместимость хешей с `sha256sum`, `sha3sum` (если есть), OpenSSL и `hashlib`.
+
+### Хеширование: большой файл и производительность
+
+```powershell
+python -m sprint_4.scripts.large_file_test --size-bytes 1100000000
+python -m sprint_4.scripts.benchmark_hash
+```
+
+Первый скрипт создаёт файл > 1 ГБ и сверяет SHA-256/SHA3-256 с `hashlib`; второй замеряет скорость относительно `hashlib`. Результаты — в [`TESTING.md`](TESTING.md).
 
 ### NIST SP 800-22 (TEST-3)
 
@@ -349,7 +361,9 @@ cryptocore/
 ├── main.py               # точка входа: CLI -> файлы -> шифр
 ├── pyproject.toml        # пакет и консольная команда cryptocore
 ├── scripts/
-│   └── run_nist_sts.py   # NIST SP 800-22 на Python (nistrng)
+│   ├── run_nist_sts.py   # NIST SP 800-22 на Python (nistrng)
+│   ├── large_file_test.py
+│   └── benchmark_hash.py
 ├── src/
 │   ├── __init__.py
 │   ├── cli_parser.py     # разбор и валидация аргументов
@@ -376,7 +390,11 @@ cryptocore/
 │   ├── test_cli_parser.py
 │   ├── test_file_io.py
 │   ├── test_integration.py
-│   └── test_openssl_compat.py
+│   ├── test_openssl_compat.py
+│   ├── test_sha256.py
+│   ├── test_sha3_256.py
+│   ├── test_dgst_cli.py
+│   └── test_hash_avalanche.py
 ├── TESTING.md            # процедура и результаты NIST STS
 ├── requirements.txt
 └── README.md
@@ -390,4 +408,4 @@ cryptocore/
 
 Спринт 3: **CSPRNG** (`os.urandom`) для ключей и IV, генерация ключа при шифровании без `--key`, предупреждение о слабом ключе, тесты CSPRNG и статистические тесты **NIST SP 800-22** (15/15 PASS).
 
-Спринт 4 (в работе): подкоманда **`dgst`** и хеш-функции **SHA-256 / SHA3-256**.
+Спринт 4: подкоманда **`dgst`**, хеш-функции **SHA-256** и **SHA3-256** (с нуля, потоковые), чтение файлов/stdin частями, `--output`, тесты хеширования (111 тестов), проверка файла > 1 ГБ и производительности, NIST SP 800-22 — 15/15 PASS.

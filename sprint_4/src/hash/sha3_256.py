@@ -28,40 +28,60 @@ _ROT = (
     18, 2, 61, 56, 14,
 )
 
-
-def _rotl(x: int, n: int) -> int:
-    if n == 0:
-        return x
-    return ((x << n) | (x >> (64 - n))) & _MASK
+_PI = tuple(
+    (idx // 5) + 5 * ((2 * (idx % 5) + 3 * (idx // 5)) % 5)
+    for idx in range(25)
+)
+_N1 = tuple((((idx % 5) + 1) % 5) + 5 * (idx // 5) for idx in range(25))
+_N2 = tuple((((idx % 5) + 2) % 5) + 5 * (idx // 5) for idx in range(25))
 
 
 def _keccak_f1600(state: list[int]) -> None:
+    mask = _MASK
     for rc in _RC:
-        c = [
-            state[x] ^ state[x + 5] ^ state[x + 10] ^ state[x + 15] ^ state[x + 20]
-            for x in range(5)
-        ]
-        d = [
-            c[(x - 1) % 5] ^ _rotl(c[(x + 1) % 5], 1)
-            for x in range(5)
-        ]
-        for x in range(5):
-            dx = d[x]
-            for y in range(5):
-                state[x + 5 * y] ^= dx
+        c0 = state[0] ^ state[5] ^ state[10] ^ state[15] ^ state[20]
+        c1 = state[1] ^ state[6] ^ state[11] ^ state[16] ^ state[21]
+        c2 = state[2] ^ state[7] ^ state[12] ^ state[17] ^ state[22]
+        c3 = state[3] ^ state[8] ^ state[13] ^ state[18] ^ state[23]
+        c4 = state[4] ^ state[9] ^ state[14] ^ state[19] ^ state[24]
+        d0 = c4 ^ (((c1 << 1) | (c1 >> 63)) & mask)
+        d1 = c0 ^ (((c2 << 1) | (c2 >> 63)) & mask)
+        d2 = c1 ^ (((c3 << 1) | (c3 >> 63)) & mask)
+        d3 = c2 ^ (((c4 << 1) | (c4 >> 63)) & mask)
+        d4 = c3 ^ (((c0 << 1) | (c0 >> 63)) & mask)
+        state[0] ^= d0
+        state[5] ^= d0
+        state[10] ^= d0
+        state[15] ^= d0
+        state[20] ^= d0
+        state[1] ^= d1
+        state[6] ^= d1
+        state[11] ^= d1
+        state[16] ^= d1
+        state[21] ^= d1
+        state[2] ^= d2
+        state[7] ^= d2
+        state[12] ^= d2
+        state[17] ^= d2
+        state[22] ^= d2
+        state[3] ^= d3
+        state[8] ^= d3
+        state[13] ^= d3
+        state[18] ^= d3
+        state[23] ^= d3
+        state[4] ^= d4
+        state[9] ^= d4
+        state[14] ^= d4
+        state[19] ^= d4
+        state[24] ^= d4
 
         b = [0] * 25
-        for x in range(5):
-            for y in range(5):
-                idx = x + 5 * y
-                b[y + 5 * ((2 * x + 3 * y) % 5)] = _rotl(state[idx], _ROT[idx])
-
-        for x in range(5):
-            for y in range(5):
-                idx = x + 5 * y
-                b1 = b[((x + 1) % 5) + 5 * y]
-                b2 = b[((x + 2) % 5) + 5 * y]
-                state[idx] = b[idx] ^ ((~b1) & b2)
+        for idx in range(25):
+            v = state[idx]
+            n = _ROT[idx]
+            b[_PI[idx]] = ((v << n) | (v >> (64 - n))) & mask
+        for idx in range(25):
+            state[idx] = b[idx] ^ ((~b[_N1[idx]]) & b[_N2[idx]])
 
         state[0] ^= rc
 
