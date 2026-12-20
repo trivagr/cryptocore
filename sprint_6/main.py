@@ -17,6 +17,7 @@ from src.models.cfb import cfb_decrypt, cfb_encrypt
 from src.models.common import AES128_KEY_SIZE, CryptoError
 from src.models.ctr import ctr_decrypt, ctr_encrypt
 from src.models.ecb import ecb_decrypt, ecb_encrypt
+from src.models.gcm import GCM
 from src.models.ofb import ofb_decrypt, ofb_encrypt
 
 _ENCRYPT = {
@@ -56,13 +57,23 @@ def _run_iv_mode(config: Config, data: bytes) -> bytes:
     return _DECRYPT[config.mode](ciphertext, config.key, iv)
 
 
+def _run_gcm(config: Config, data: bytes) -> bytes:
+    if config.is_encrypt:
+        return GCM(config.key).encrypt(data, config.aad)
+    if config.iv is not None:
+        return GCM(config.key, nonce=config.iv).decrypt(config.iv + data, config.aad)
+    return GCM(config.key).decrypt(data, config.aad)
+
+
 def run(config: Config) -> None:
     data = read_file(config.input_path)
     if config.key is None:
         key = generate_random_bytes(AES128_KEY_SIZE)
         print(f"[INFO] Generated random key: {key.hex()}", flush=True)
         config = replace(config, key=key)
-    if config.mode == "ecb":
+    if config.mode == "gcm":
+        result = _run_gcm(config, data)
+    elif config.mode == "ecb":
         result = _run_ecb(config, data)
     else:
         result = _run_iv_mode(config, data)

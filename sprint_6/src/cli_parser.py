@@ -7,12 +7,14 @@ from pathlib import Path
 from .hash import SUPPORTED_ALGORITHMS as SUPPORTED_HASH_ALGORITHMS
 
 SUPPORTED_ALGORITHMS = ("aes",)
-SUPPORTED_MODES = ("ecb", "cbc", "cfb", "ofb", "ctr")
+SUPPORTED_MODES = ("ecb", "cbc", "cfb", "ofb", "ctr", "gcm")
 
 AES128_KEY_BYTES = 16
 AES128_KEY_HEX_CHARS = AES128_KEY_BYTES * 2  # 32
 IV_BYTES = 16
 IV_HEX_CHARS = IV_BYTES * 2  # 32
+GCM_NONCE_BYTES = 12
+GCM_NONCE_HEX_CHARS = GCM_NONCE_BYTES * 2  # 24
 
 
 class CliError(Exception):
@@ -31,6 +33,7 @@ class Config:
     iv: bytes | None
     input_path: Path
     output_path: Path
+    aad: bytes = b""
     warnings: tuple[str, ...] = ()
 
     @property
@@ -63,7 +66,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser = _ArgumentParser(
         prog="cryptocore",
-        description="CryptoCore: AES-128 file encryption (ECB, CBC, CFB, OFB, CTR) "
+        description="CryptoCore: AES-128 file encryption (ECB, CBC, CFB, OFB, CTR, GCM) "
                     "and message digests (subcommand 'dgst').",
     )
     parser.add_argument(
@@ -76,7 +79,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--mode",
         required=True,
         metavar="MODE",
-        help="block cipher mode; supported: ecb, cbc, cfb, ofb, ctr",
+        help="block cipher mode; supported: ecb, cbc, cfb, ofb, ctr, gcm",
     )
     operation = parser.add_mutually_exclusive_group(required=True)
     operation.add_argument(
@@ -94,7 +97,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--iv",
         metavar="HEX",
-        help="16-byte IV as 32 hex characters (decryption only)",
+        help="16-byte IV as 32 hex characters for non-GCM modes, or 12-byte "
+             "GCM nonce as 24 hex characters (decryption only)",
+    )
+    parser.add_argument(
+        "--nonce",
+        metavar="HEX",
+        help="12-byte GCM nonce as 24 hex characters; alias of --iv for gcm "
+             "(decryption only)",
+    )
+    parser.add_argument(
+        "--aad",
+        metavar="HEX",
+        help="associated data for gcm as a hexadecimal string (optional, default empty)",
     )
     parser.add_argument(
         "--input",
@@ -161,6 +176,29 @@ def _parse_iv(value: str) -> bytes:
     return iv
 
 
+def _parse_nonce(value: str, option: str) -> bytes:
+
+    if len(value) != GCM_NONCE_HEX_CHARS:
+        raise CliError(
+            f"{option} for gcm must be exactly {GCM_NONCE_HEX_CHARS} hex characters "
+            f"({GCM_NONCE_BYTES} bytes), got {len(value)}"
+        )
+    if any(ch not in "0123456789abcdefABCDEF" for ch in value):
+        raise CliError(f"{option} must be a hexadecimal string (0-9, a-f)")
+    return bytes.fromhex(value)
+
+
+def _parse_aad(value: str) -> bytes:
+
+    if value == "":
+        return b""
+    if len(value) % 2 != 0:
+        raise CliError("--aad must contain an even number of hex characters")
+    if any(ch not in "0123456789abcdefABCDEF" for ch in value):
+        raise CliError("--aad must be a hexadecimal string (0-9, a-f)")
+    return bytes.fromhex(value)
+
+
 def _validate_choice(value: str, allowed: tuple[str, ...], option: str) -> str:
 
     normalized = value.lower()
@@ -181,6 +219,16 @@ def parse_args(argv: list[str] | None = None) -> Config:
     operation = "encrypt" if args.encrypt else "decrypt"
     warnings: list[str] = []
     iv: bytes | None = None
+    aad = b""
+
+    if args.iv is not None and args.nonce is not None:
+        raise CliError("--iv and --nonce cannot be used together")
+    if args.nonce is not None and mode != "gcm":
+        raise CliError("--nonce is only allowed with --mode gcm")
+    if args.aad is not None and mode != "gcm":
+        raise CliError("--aad is only allowed with --mode gcm")
+    if mode == "gcm" and args.aad is not None:
+        aad = _parse_aad(args.aad)
 
     key: bytes | None
     if args.key is not None:
@@ -193,7 +241,19 @@ def parse_args(argv: list[str] | None = None) -> Config:
     else:
         key = None
 
-    if args.iv is not None:
+    if mode == "gcm":
+        nonce_value = args.nonce if args.nonce is not None else args.iv
+        if nonce_value is not None:
+            if operation == "encrypt":
+                option = "--nonce" if args.nonce is not None else "--iv"
+                warnings.append(
+                    f"{option} is ignored during encryption; "
+                    f"a random nonce will be generated"
+                )
+            else:
+                option = "--nonce" if args.nonce is not None else "--iv"
+                iv = _parse_nonce(nonce_value, option)
+    elif args.iv is not None:
         if mode == "ecb":
             warnings.append("--iv is ignored for ecb mode")
         elif operation == "encrypt":
@@ -221,6 +281,7 @@ def parse_args(argv: list[str] | None = None) -> Config:
         iv=iv,
         input_path=input_path,
         output_path=output_path,
+        aad=aad,
         warnings=tuple(warnings),
     )
 
