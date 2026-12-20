@@ -1,6 +1,6 @@
 # CryptoCore
 
-Консольная утилита для шифрования и расшифрования файлов алгоритмом **AES-128** в режимах **ECB, CBC, CFB, OFB и CTR** с криптографически стойкой генерацией ключей и IV, а также для вычисления хешей (**SHA-256**, **SHA3-256**) командой `dgst`.
+Консольная утилита для шифрования и расшифрования файлов алгоритмом **AES-128** в режимах **ECB, CBC, CFB, OFB и CTR** с криптографически стойкой генерацией ключей и IV, а также для вычисления хешей (**SHA-256**, **SHA3-256**) и **HMAC-SHA256** командой `dgst`.
 
 ## Возможности
 
@@ -12,6 +12,7 @@
 - **генерация ключа**: если `--key` не указан при шифровании, ключ создаётся автоматически и печатается в `stdout`;
 - предупреждение при использовании слабого ключа;
 - **хеширование**: подкоманда `dgst` — алгоритмы `sha256` и `sha3-256`, потоковая обработка файлов, вывод в формате `sha256sum`;
+- **HMAC-SHA256** (`dgst --hmac --key`): генерация и проверка (`--verify`) MAC по RFC 2104;
 - работа с **текстовыми и бинарными** файлами (ввод-вывод всегда бинарный);
 - понятные сообщения об ошибках в `stderr` и ненулевые коды возврата.
 
@@ -154,7 +155,7 @@ cryptocore --algorithm aes --mode cbc --decrypt --key 000102030405060708090a0b0c
 
 ## Хеширование (`dgst`)
 
-Подкоманда `dgst` вычисляет хеш файла (или потока `stdin`) и **не принимает** аргументы шифрования: `--key`, `--mode`, `--encrypt/--decrypt`, `--iv` для неё недопустимы.
+Подкоманда `dgst` вычисляет хеш файла (или потока `stdin`) и **не принимает** аргументы шифрования: `--mode`, `--encrypt/--decrypt`, `--iv`. Флаг `--key` допустим только вместе с `--hmac`.
 
 ```powershell
 cryptocore dgst --algorithm sha256 --input document.pdf
@@ -168,6 +169,9 @@ cryptocore dgst --algorithm sha256 --input document.pdf
 | `--algorithm ALGORITHM` | да | алгоритм хеширования: `sha256` или `sha3-256` |
 | `--input FILE` | да | путь к входному файлу; `-` — читать из `stdin` |
 | `--output FILE` | нет | записать строку с хешем в файл вместо `stdout` |
+| `--hmac` | нет | режим HMAC-SHA256 (только с `--algorithm sha256`) |
+| `--key HEX` | да при `--hmac` | ключ HMAC в hex произвольной длины; без `--hmac` запрещён |
+| `--verify FILE` | нет | проверить HMAC по файлу (только с `--hmac`) |
 
 Формат вывода в `stdout` и в файле `--output`:
 
@@ -202,6 +206,69 @@ printf "abc" | cryptocore dgst --algorithm sha256 --input -
 - **SHA-256** подвержен атаке length extension: не используйте `SHA-256(secret || message)` как MAC — для аутентификации сообщений нужен HMAC.
 - **SHA3-256** основан на губке Keccak и не подвержен length extension.
 - Оба алгоритма предназначены для проверки целостности данных и цифровых подписей. Для хранения паролей их следует применять только в составе KDF с солью (Argon2, bcrypt, PBKDF2 и т.п.).
+
+## HMAC (`dgst --hmac`)
+
+При указании `--hmac` команда `dgst` вычисляет **HMAC-SHA256** (RFC 2104) на основе собственной реализации SHA-256 из `src/hash/sha256.py`.
+
+```powershell
+cryptocore dgst --algorithm sha256 --hmac --key 00112233445566778899aabbccddeeff --input message.txt
+# <HMAC_VALUE> message.txt
+```
+
+- `--key HEX` — ключ в hex произвольной длины; обязателен при `--hmac`;
+- `--hmac` поддерживается только с `--algorithm sha256`;
+- `--key` без `--hmac` запрещён;
+- формат вывода: `HMAC_VALUE INPUT_FILE_PATH` — **один пробел**;
+- с `--output FILE` HMAC записывается в файл в том же формате;
+- поддерживается `--input -` (stdin).
+
+### Проверка HMAC (`--verify`)
+
+```powershell
+cryptocore dgst --algorithm sha256 --hmac --key 00112233445566778899aabbccddeeff --input message.txt --output expected_hmac.txt
+cryptocore dgst --algorithm sha256 --hmac --key 00112233445566778899aabbccddeeff --input message.txt --verify expected_hmac.txt
+# [OK] HMAC verification successful
+```
+
+- файл для `--verify` содержит ожидаемый HMAC в формате `HMAC_VALUE FILENAME`; имя файла и лишние пробелы игнорируются, используется первый токен;
+- при совпадении — `[OK] HMAC verification successful`, код `0`;
+- при несовпадении (изменённый файл или неверный ключ) — `[ERROR] HMAC verification failed` в `stderr`, код `1`;
+- `--verify` нельзя сочетать с `--output`;
+- проверка сравнения выполняется за постоянное время (`hmac.compare_digest`).
+
+Пример с вектором RFC 4231 №1:
+
+```powershell
+# test_file.txt содержит "Hi There" без перевода строки
+cryptocore dgst --algorithm sha256 --hmac --key 0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b --input test_file.txt
+# b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7 test_file.txt
+```
+
+### Конструкция и свойства безопасности HMAC
+
+HMAC по RFC 2104:
+
+```
+HMAC(K, m) = SHA256((K' XOR opad) || SHA256((K' XOR ipad) || m))
+```
+
+где `ipad = 0x36`, повторённый 64 раза, `opad = 0x5c`, повторённый 64 раза, а `K'` — ключ, приведённый к размеру блока SHA-256 (64 байта):
+
+- ключ длиннее 64 байт сначала хешируется через SHA-256;
+- ключ короче 64 байт дополняется нулевыми байтами справа;
+- поддерживается ключ произвольной длины.
+
+Свойства:
+
+- стойкость HMAC-SHA256 опирается на стойкость SHA-256 (коллизии ~128 бит, прообраз ~256 бит) и свойства сжимающей функции;
+- в отличие от `SHA256(secret || message)`, конструкция HMAC **не подвержена атаке length extension**;
+- без знания ключа нельзя подобрать корректный HMAC для изменённого сообщения;
+- сравнение при `--verify` выполняется за постоянное время (`hmac.compare_digest`);
+- ключ должен быть случайным и храниться в секрете; HMAC обеспечивает целостность и подлинность, но не шифрует данные;
+- для хранения паролей HMAC не предназначен — используйте KDF с солью (Argon2, bcrypt, PBKDF2).
+
+AES-CMAC (бонусный `--cmac`) в данной реализации отсутствует.
 
 ## Безопасность CSPRNG
 
@@ -313,10 +380,10 @@ fc.exe /b plain.txt decrypted_ecb.txt
 ## Тесты
 
 ```powershell
-python -m unittest discover -s sprint_4/tests -t . -v
+python -m unittest discover -s sprint_5/tests -t . -v
 ```
 
-Набор включает **111 тестов** (1 может пропускаться, если в системе нет `sha3sum`). Они покрывают:
+Набор включает **112 тестов** (1 может пропускаться, если в системе нет `sha3sum`). Они покрывают:
 
 - дополнение PKCS#7 и режим ECB (включая эталонный вектор FIPS-197);
 - режимы CBC, CFB-128, OFB, CTR: round-trip, отсутствие padding у потоковых режимов, неполный последний блок;
@@ -335,8 +402,8 @@ python -m unittest discover -s sprint_4/tests -t . -v
 ### Хеширование: большой файл и производительность
 
 ```powershell
-python -m sprint_4.scripts.large_file_test --size-bytes 1100000000
-python -m sprint_4.scripts.benchmark_hash
+python -m sprint_5.scripts.large_file_test --size-bytes 1100000000
+python -m sprint_5.scripts.benchmark_hash
 ```
 
 Первый скрипт создаёт файл > 1 ГБ и сверяет SHA-256/SHA3-256 с `hashlib`; второй замеряет скорость относительно `hashlib`. Результаты — в [`TESTING.md`](TESTING.md).
@@ -349,7 +416,7 @@ python -m sprint_4.scripts.benchmark_hash
 
 ```powershell
 pip install nistrng
-python -m sprint_4.scripts.run_nist_sts --size-mb 1 --data-file nist_test_data.bin
+python -m sprint_5.scripts.run_nist_sts --size-mb 1 --data-file nist_test_data.bin
 ```
 
 Скрипт генерирует 1 МиБ (8 388 608 бит) через `src.csprng.generate_random_bytes` и прогоняет все 15 тестов. Результат последнего запуска: **15/15 PASS** (p-value >= 0.01). Полная таблица p-value, описание процедуры и исправлений Python-реализации — в [`TESTING.md`](TESTING.md).
@@ -373,6 +440,9 @@ cryptocore/
 │   │   ├── __init__.py
 │   │   ├── sha256.py     # SHA-256 (FIPS 180-4)
 │   │   └── sha3_256.py   # SHA3-256 (FIPS 202)
+│   ├── mac/
+│   │   ├── __init__.py
+│   │   └── hmac.py       # HMAC-SHA256 (RFC 2104)
 │   ├── iv.py             # генерация и разбор IV
 │   └── models/
 │       ├── __init__.py
@@ -408,4 +478,6 @@ cryptocore/
 
 Спринт 3: **CSPRNG** (`os.urandom`) для ключей и IV, генерация ключа при шифровании без `--key`, предупреждение о слабом ключе, тесты CSPRNG и статистические тесты **NIST SP 800-22** (15/15 PASS).
 
-Спринт 4: подкоманда **`dgst`**, хеш-функции **SHA-256** и **SHA3-256** (с нуля, потоковые), чтение файлов/stdin частями, `--output`, тесты хеширования (111 тестов), проверка файла > 1 ГБ и производительности, NIST SP 800-22 — 15/15 PASS.
+Спринт 4: подкоманда **`dgst`**, хеш-функции **SHA-256** и **SHA3-256** (с нуля, потоковые), чтение файлов/stdin частями, `--output`, тесты хеширования, проверка файла > 1 ГБ и производительности, NIST SP 800-22 — 15/15 PASS.
+
+Спринт 5: **HMAC-SHA256** с нуля (RFC 2104) в `src/mac/hmac.py`, `dgst --hmac --key`, проверка HMAC через `--verify`, вывод `HMAC_VALUE INPUT`, запись в `--output`, поддержка stdin; (AES-CMAC — бонус, не реализован).
