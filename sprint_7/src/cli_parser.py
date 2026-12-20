@@ -63,11 +63,13 @@ class DgstConfig:
 @dataclass(frozen=True)
 class DeriveConfig:
     algorithm: str
-    password: str
+    password: str | None
     salt: bytes | None
     iterations: int
     length: int
     output_path: Path | None = None
+    password_file: Path | None = None
+    password_env: str | None = None
 
 
 class _ArgumentParser(argparse.ArgumentParser):
@@ -410,11 +412,23 @@ def build_derive_parser() -> argparse.ArgumentParser:
         prog="cryptocore derive",
         description="Derive a key from a password using PBKDF2-HMAC-SHA256.",
     )
-    parser.add_argument(
+    password_group = parser.add_mutually_exclusive_group(required=True)
+    password_group.add_argument(
         "--password",
-        required=True,
         metavar="PASSWORD",
         help="password string",
+    )
+    password_group.add_argument(
+        "--password-file",
+        dest="password_file",
+        metavar="FILE",
+        help="read the password from FILE (one trailing newline is stripped)",
+    )
+    password_group.add_argument(
+        "--password-env",
+        dest="password_env",
+        metavar="VAR",
+        help="read the password from environment variable VAR",
     )
     parser.add_argument(
         "--salt",
@@ -475,6 +489,18 @@ def parse_derive_args(argv: list[str] | None = None) -> DeriveConfig:
     salt = _parse_salt(args.salt) if args.salt is not None else None
     output_path = Path(args.output_file) if args.output_file else None
 
+    password_file: Path | None = None
+    if args.password_file is not None:
+        if not args.password_file:
+            raise CliError("--password-file must not be empty")
+        password_file = Path(args.password_file)
+
+    password_env: str | None = None
+    if args.password_env is not None:
+        if not args.password_env:
+            raise CliError("--password-env must not be empty")
+        password_env = args.password_env
+
     return DeriveConfig(
         algorithm=algorithm,
         password=args.password,
@@ -482,4 +508,6 @@ def parse_derive_args(argv: list[str] | None = None) -> DeriveConfig:
         iterations=args.iterations,
         length=args.length,
         output_path=output_path,
+        password_file=password_file,
+        password_env=password_env,
     )

@@ -32,7 +32,12 @@ from src.file_io import (
 )
 from src.hash import create_hash, format_digest_line
 from src.iv import generate_iv, prepend_iv, split_iv
-from src.kdf import pbkdf2_hmac_sha256
+from src.kdf import (
+    pbkdf2_hmac_sha256,
+    read_password,
+    wipe_bytes,
+    write_key_file,
+)
 from src.mac import HMAC, format_hmac_line
 from src.models.cbc import cbc_decrypt, cbc_encrypt
 from src.models.cfb import cfb_decrypt, cfb_encrypt
@@ -189,11 +194,17 @@ def run_derive(config: DeriveConfig) -> int:
         if config.salt is not None
         else generate_random_bytes(_DERIVE_SALT_SIZE)
     )
-    key = pbkdf2_hmac_sha256(
-        config.password, salt, config.iterations, config.length
+    password = read_password(
+        config.password, config.password_file, config.password_env
     )
+    try:
+        key = pbkdf2_hmac_sha256(
+            password, salt, config.iterations, config.length
+        )
+    finally:
+        wipe_bytes(password)
     if config.output_path is not None:
-        write_file_atomic(config.output_path, key)
+        write_key_file(config.output_path, key)
     print(f"{key.hex()}  {salt.hex()}")
     return 0
 
