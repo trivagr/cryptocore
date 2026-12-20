@@ -1,6 +1,6 @@
 # CryptoCore
 
-Консольная утилита для шифрования и расшифрования файлов алгоритмом **AES-128** в режимах **ECB, CBC, CFB, OFB, CTR** и аутентифицированном режиме **GCM (AEAD)** с associated data, а также для вычисления хешей (**SHA-256**, **SHA3-256**) и **HMAC-SHA256** командой `dgst`.
+Консольная утилита для шифрования и расшифрования файлов алгоритмом **AES-128** в режимах **ECB, CBC, CFB, OFB, CTR** и аутентифицированном режиме **GCM (AEAD)** с associated data, для вычисления хешей (**SHA-256**, **SHA3-256**) и **HMAC-SHA256** командой `dgst`, а также для получения ключей из паролей (**PBKDF2-HMAC-SHA256**, подкоманда `derive`) и построения иерархий ключей.
 
 ## Возможности
 
@@ -16,6 +16,8 @@
 - **подмена данных и неверный AAD** в GCM приводят к отказу аутентификации: код возврата `1`, открытый текст не выдаётся, выходной файл не создаётся;
 - **хеширование**: подкоманда `dgst` — алгоритмы `sha256` и `sha3-256`, потоковая обработка файлов, вывод в формате `sha256sum`;
 - **HMAC-SHA256** (`dgst --hmac --key`): генерация и проверка (`--verify`) MAC по RFC 2104;
+- **KDF (`derive`)**: **PBKDF2-HMAC-SHA256** (RFC 2898) с случайным 16-байтным salt, настраиваемыми итерациями (по умолчанию 100000) и длиной ключа (по умолчанию 32 байта); чтение пароля из аргумента, файла или переменной окружения; запись сырого ключа в `--output`;
+- **иерархия ключей**: `derive_key(master_key, context, length)` — детерминированное получение разных ключей для разных назначений через HMAC-SHA256;
 - работа с **текстовыми и бинарными** файлами (ввод-вывод всегда бинарный);
 - понятные сообщения об ошибках в `stderr` и ненулевые коды возврата.
 
@@ -27,7 +29,7 @@
 
 - **Python 3.10** или новее;
 - **pycryptodome** — примитив AES (режимы и PKCS#7 реализованы в самом проекте);
-- **OpenSSL** — только для проверки совместимости (не нужен для работы утилиты);
+- **OpenSSL** — только для проверки совместимости (режимы шифрования, `openssl kdf`); не нужен для работы утилиты;
 - **nistrng** — только для запуска статистических тестов NIST SP 800-22 (не нужен для работы утилиты).
 
 ## Установка и сборка
@@ -390,6 +392,180 @@ HMAC(K, m) = SHA256((K' XOR opad) || SHA256((K' XOR ipad) || m))
 
 AES-CMAC (бонусный `--cmac`) в данной реализации отсутствует.
 
+## Получение ключей (`derive`)
+
+Подкоманда `derive` получает ключ из пароля с помощью **PBKDF2-HMAC-SHA256** (RFC 2898). Реализация написана с нуля в `src/kdf/pbkdf2.py` и использует собственную реализацию HMAC-SHA256 из `src/mac/hmac.py` (спринт 5).
+
+```powershell
+cryptocore derive --password "MySecurePassword123!" --salt a1b2c3d4e5f601234567890123456789 --iterations 100000 --length 32
+# <KEY_HEX>  a1b2c3d4e5f601234567890123456789
+```
+
+Вывод в `stdout`:
+
+```
+<KEY_HEX>  <SALT_HEX>
+```
+
+- оба значения — шестнадцатеричные строки в нижнем регистре;
+- между ними **два пробела**;
+- если `--salt` не указан, генерируется случайный **16-байтный salt** через CSPRNG (`os.urandom`), и в `stdout` печатается именно он;
+- при `--output FILE` в файл записываются **сырые бинарные байты ключа** (ровно `--length` байт), без hex-представления и **без salt**; строка `KEY_HEX  SALT_HEX` всё равно печатается в `stdout`, поэтому salt нужно сохранить отдельно;
+- `--output` пишется атомарно (временный файл + `os.replace`), при ошибке записи код возврата `1`, `stdout` пуст.
+
+### Аргументы `derive`
+
+| Аргумент | Обязателен | Описание |
+|---|---|---|
+| `--password PASSWORD` | один из трёх источников пароля | пароль строкой (специальные символы экранирует shell) |
+| `--password-file FILE` | один из трёх | прочитать пароль из файла (один завершающий `\n` или `\r\n` снимается) |
+| `--password-env VAR` | один из трёх | прочитать пароль из переменной окружения `VAR` |
+| `--salt HEX` | нет | salt как hex-строка (чётное число hex-символов); по умолчанию случайный 16 байт |
+| `--iterations COUNT` | нет | число итераций PBKDF2 (целое ≥ 1), по умолчанию `100000` |
+| `--length LENGTH` | нет | длина производного ключа в байтах (целое ≥ 1), по умолчанию `32` |
+| `--algorithm ALGORITHM` | нет | алгоритм KDF; поддерживается `pbkdf2` (по умолчанию и пока единственный) |
+| `--output FILE` | нет | записать сырые байты ключа в файл `FILE` (salt в файл не пишется) |
+
+- `--password`, `--password-file` и `--password-env` взаимоисключающие: должен быть указан ровно один источник;
+- `--salt` должен быть корректной hex-строкой: например, ASCII-строка `fixedappsalt` в hex — `666978656461707073616c74`; нечётная длина или не-hex символы → ошибка аргументов (код `2`);
+- неверные `--iterations`/`--length`/`--algorithm` → код `2`;
+- ошибка чтения файла пароля, отсутствующая переменная окружения или ошибка записи `--output` → код `1`.
+
+### Примеры
+
+PBKDF2 с явно заданным salt и длиной:
+
+```powershell
+cryptocore derive --password "MySecurePassword123!" --salt a1b2c3d4e5f601234567890123456789 --iterations 100000 --length 32
+```
+
+Случайный salt (16 байт):
+
+```powershell
+cryptocore derive --password "AnotherPassword" --iterations 500000 --length 16
+# <KEY_HEX>  <32 hex-символа случайного salt>
+```
+
+Сохранение сырого ключа в файл:
+
+```powershell
+cryptocore derive --password "app_key" --salt 666978656461707073616c74 --iterations 100000 --length 32 --output app.key
+```
+
+Пароль из файла или переменной окружения (безопаснее, чем аргумент командной строки):
+
+```powershell
+Set-Content -NoNewline -Path password.txt -Value "MySecurePassword"
+cryptocore derive --password-file password.txt --iterations 100000 --length 32
+
+$env:CRYPTOCORE_PASSWORD = "MySecurePassword"
+cryptocore derive --password-env CRYPTOCORE_PASSWORD --iterations 100000 --length 32
+```
+
+### Что такое KDF: растяжение ключа, salt, итерации
+
+**KDF** (key derivation function) получает криптографический ключ из пароля или другого секрета. Пароли обычно имеют низкую энтропию, поэтому один быстрый хеш (`SHA-256(password)`) не подходит: атакующий может очень быстро перебирать словарь. PBKDF2 выполняет **растяжение ключа** (key stretching): намеренно медленное многократное применение PRF (здесь HMAC-SHA256), чтобы каждая попытка подбора пароля стоила значительно дороже.
+
+Формула PBKDF2 из RFC 2898:
+
+```
+DK = T1 || T2 || ... || Tn,   n = ceil(dkLen / 32)
+
+Ti = F(P, S, c, i) = U1 XOR U2 XOR ... XOR Uc
+
+U1 = HMAC-SHA256(P, S || INT_32_BE(i))
+Uj = HMAC-SHA256(P, Uj-1),   j = 2..c
+```
+
+где `P` — пароль, `S` — salt, `c` — число итераций (`--iterations`), `i` — номер блока (с 1), `dkLen` — требуемая длина ключа в байтах (`--length`).
+
+Реализация:
+
+- поддерживает пароль и salt произвольной длины (включая пустые и бинарные);
+- выдаёт строго `--length` байт (обрезает последний блок);
+- использует `HMAC`/`SHA256` из проекта, без `hashlib`/`hmac`;
+- оптимизирована: ipad/opad-состояния HMAC предвычисляются один раз на пароль, а каждая итерация для 32-байтного `U` требует двух SHA-256 компрессий; поддерживает число итераций как минимум до `1 000 000` (на CPython 1M занимает несколько минут, на PyPy — секунды; см. [`TESTING.md`](TESTING.md)).
+
+Проверка совместимости с OpenSSL:
+
+```powershell
+openssl kdf -keylen 32 -kdfopt digest:SHA256 -kdfopt pass:test -kdfopt salt:1234567890abcdef -kdfopt iter:1000 PBKDF2
+```
+
+Результат совпадает с `cryptocore derive`/`pbkdf2_hmac_sha256` для тех же пароля, salt (в байтах), итераций и длины. Важно: без `-kdfopt digest:SHA256` OpenSSL 3.5 по умолчанию использует для PBKDF2 SHA-1, поэтому для PBKDF2-HMAC-SHA256 алгоритм нужно указывать явно.
+
+**Salt** — случайное значение, которое смешивается с паролем до растяжения:
+
+- один и тот же пароль с разными salt даёт совершенно разные ключи;
+- salt защищает от предвычисленных таблиц (rainbow tables) и от массового подбора одинаковых паролей;
+- salt **не является секретом**, но его нужно сохранить вместе с результатом (в БД, файле метаданных, рядом с шифртекстом), иначе ключ не воспроизвести;
+- используйте уникальный случайный 16-байтный salt для каждой пары «пароль/назначение»; в `derive` он генерируется автоматически через CSPRNG, если `--salt` не указан;
+- при `--salt` значение передаётся как hex-строка и декодируется в байты; пустой salt допустим технически, но для реального использования не рекомендуется.
+
+**Число итераций** (`--iterations`) — параметр стоимости:
+
+- больше итераций — больше времени/ресурсов у атакующего на каждую попытку перебора;
+- значение по умолчанию в утилите — `100000`; для реального применения рекомендуется не менее `600000` итераций для PBKDF2-HMAC-SHA256 (ориентир OWASP) либо калибровка под ~0.5–1 секунду на целевом оборудовании;
+- значения вроде `1`, `2`, `4096` допустимы только для тестов/учебных векторов, не для защиты реальных паролей;
+- параметры `salt` и `iterations` не секретны, их можно хранить вместе с зашифрованными данными; при повторном выводе ключа должны совпадать пароль, salt, iterations, length и алгоритм.
+
+### Иерархия ключей (`derive_key`)
+
+Для получения нескольких независимых ключей из одного master key реализована функция в `src/kdf/hkdf.py`:
+
+```python
+derive_key(master_key: bytes, context: str, length: int = 32) -> bytes
+```
+
+Она детерминированно вычисляет:
+
+```
+T_i = HMAC-SHA256(master_key, context_utf8 || INT_32_BE(counter))
+counter = 1, 2, ...  (4 байта, big-endian)
+результат = T_1 || T_2 || ...  (обрезается до length)
+```
+
+- `context` — уникальный идентификатор назначения ключа, например `"encryption"`, `"authentication"`, `"signing"`, `"submaster"`;
+- одинаковые `master_key`, `context` и `length` всегда дают одинаковый ключ;
+- разные `context` дают совершенно разные ключи из одного master key (разделение контекстов);
+- поддерживается любая длина `length` (включая 0, 16, 32, 64, 100 байт и больше — генерируется нужное число блоков);
+- это упрощённая HMAC-иерархия ключей по требованиям проекта, а не полный HKDF RFC 5869.
+
+Пример построения иерархии:
+
+```powershell
+cryptocore derive --password "MySecurePassword123!" --salt a1b2c3d4e5f601234567890123456789 --iterations 100000 --length 32 --output master.key
+```
+
+```python
+from pathlib import Path
+from src.kdf.hkdf import derive_key
+
+master = Path("master.key").read_bytes()
+encryption_key = derive_key(master, "encryption", 32)
+authentication_key = derive_key(master, "authentication", 32)
+signing_key = derive_key(master, "signing", 32)
+
+submaster = derive_key(master, "submaster", 32)
+session_key = derive_key(submaster, "session-encryption", 32)
+print(encryption_key.hex())
+print(authentication_key.hex())
+print(signing_key.hex())
+print(session_key.hex())
+```
+
+Все контексты дают разные ключи; один и тот же master key с контекстом `"encryption"` всегда воспроизводит один и тот же `encryption_key`.
+
+### Замечания по безопасности
+
+- **Пароль в командной строке** (`--password`) может попасть в историю shell и список процессов; для реальных секретов используйте `--password-file` (с ограниченными правами доступа к файлу) или `--password-env`;
+- пароль читается в изменяемый `bytearray`, а после вызова PBKDF2 затирается нулями (в том числе при возникновении ошибки); из файла снимается один завершающий перевод строки; пароль не выводится в сообщениях об ошибках;
+- **salt**: используйте случайный 16-байтный salt (по умолчанию) и никогда не переиспользуйте один salt для разных паролей/назначений; salt должен быть уникальным (1000 генераций → 1000 уникальных значений, проверяется в тестах);
+- **итерации**: не понижайте их для реальных данных; минимум по умолчанию — `100000`, рекомендуется `600000+` или калибровка по времени; высокие значения (до `1 000 000` и более) поддерживаются;
+- **файл ключа** (`--output`) содержит сырой ключ и является секретом: ограничьте права доступа к файлу; salt в него не записывается — сохраните salt из `stdout` отдельно;
+- **иерархия ключей**: для каждого назначения используйте свой уникальный `context`; не используйте один и тот же производный ключ для шифрования и аутентификации; master key должен быть случайным и храниться в секрете;
+- для хранения пользовательских паролей в базе данных используйте специализированные KDF с солью (Argon2id, scrypt, PBKDF2 с достаточным числом итераций), а не обратимое шифрование.
+
 ## Безопасность CSPRNG
 
 Генерация ключей и IV вынесена в модуль `src/csprng.py`:
@@ -397,7 +573,7 @@ AES-CMAC (бонусный `--cmac`) в данной реализации отс
 - используется `os.urandom()` — криптографически стойкий генератор случайных чисел, предоставляемый операционной системой (`getrandom` / `/dev/urandom` / `BCryptGenRandom` в зависимости от платформы);
 - модуль `random` и другие нестойкие ГПСЧ **не используются**;
 - `generate_random_bytes(num_bytes)` проверяет аргумент и при сбое источника выбрасывает `CSPRNGError` с понятным сообщением;
-- через `generate_random_bytes` генерируются ключ (16 байт), все IV классических режимов (16 байт) и GCM nonce (12 байт).
+- через `generate_random_bytes` генерируются ключ (16 байт), все IV классических режимов (16 байт), GCM nonce (12 байт) и salt KDF (16 байт).
 
 Вывод `os.urandom` не является детерминированной последовательностью с известным seed: его нельзя предсказать по предыдущим значениям, поэтому сгенерированные ключи и IV подходят для криптографического использования.
 
@@ -502,10 +678,10 @@ fc.exe /b plain.txt decrypted_ecb.txt
 ## Тесты
 
 ```powershell
-python -m unittest discover -s sprint_6/tests -t . -v
+python -m unittest discover -s sprint_7/tests -t . -v
 ```
 
-Набор включает **215 тестов** (2 могут пропускаться: `sha3sum`, если утилита не установлена, и OpenSSL GCM, если `openssl enc` не поддерживает AEAD). Они покрывают:
+Набор включает **281 тест** (2 могут пропускаться: `sha3sum`, если утилита не установлена, и OpenSSL GCM, если `openssl enc` не поддерживает AEAD). Они покрывают:
 
 - дополнение PKCS#7 и режим ECB (включая эталонный вектор FIPS-197);
 - режимы CBC, CFB-128, OFB, CTR: round-trip, отсутствие padding у потоковых режимов, неполный последний блок;
@@ -524,23 +700,36 @@ python -m unittest discover -s sprint_6/tests -t . -v
 - `dgst`: формат `HASH  PATH`, `--output`, stdin `-`, ошибки файлов, запрет аргументов шифрования, неизвестный алгоритм;
 - совместимость хешей с `sha256sum`, `sha3sum` (если есть), OpenSSL и `hashlib`;
 - HMAC: векторы RFC 4231 (1–4, 6–7), ключи 0…131 байт, пустое сообщение, конструкция ipad/opad, потоковый `update`;
-- CLI HMAC: `--hmac`, `--key`, `--verify` (успех, гибкий формат файла, подмена файла, неверный ключ), `--output`, stdin, ошибки аргументов.
+- CLI HMAC: `--hmac`, `--key`, `--verify` (успех, гибкий формат файла, подмена файла, неверный ключ), `--output`, stdin, ошибки аргументов;
+- **PBKDF2-HMAC-SHA256 (TEST-1…TEST-3):** известные ответы (входы RFC 6070 для SHA-256, вектор RFC 7914, `pass\0word`, длинный пароль/salt), сверка с `hashlib`, детерминизм, длины 1–100 байт и multi-block до 256, пароли/salt произвольной длины (включая пустые, бинарные и UTF-8), ошибки аргументов;
+- **OpenSSL KDF (TEST-4):** совпадение с `openssl kdf ... PBKDF2` (с `digest:SHA256`, `hexpass`/`hexsalt`, разными длинами/итерациями) и CLI `derive` против OpenSSL;
+- **иерархия ключей (TEST-5, TEST-6):** детерминизм `derive_key`, совпадение с ручной формулой HMAC, разделение контекстов, разные master key, длины 0…256;
+- **случайный salt (TEST-7):** 16 байт, 1000 уникальных генераций и 1000 запусков `derive` с `salt=None`, распределение байт;
+- **CLI `derive` и IO:** аргументы и коды ошибок, формат `KEY_HEX  SALT_HEX`, случайный salt, `--output` (ровно сырые байты ключа без salt), пароль из аргумента/файла/переменной окружения, затирание пароля в памяти (в том числе при ошибке).
 
 ### Большой AAD для GCM
 
 ```powershell
-python -m sprint_6.scripts.large_aad_test --size-mb 512 --chunk-kb 1024
-python -m sprint_6.scripts.large_aad_test --size-mb 64 --chunk-kb 64 --verify-decrypt
+python -m sprint_7.scripts.large_aad_test --size-mb 512 --chunk-kb 1024
+python -m sprint_7.scripts.large_aad_test --size-mb 64 --chunk-kb 64 --verify-decrypt
 ```
 
 `large_aad_test` генерирует AAD чанками (не храня его целиком в памяти), шифрует GCM и сверяет шифртекст и тег с потоковой реализацией `pycryptodome`; с `--verify-decrypt` дополнительно проверяет расшифрование. Результаты — в [`TESTING.md`](TESTING.md).
 
+### KDF: производительность (TEST-8)
+
+```powershell
+python -m sprint_7.scripts.benchmark_kdf --iterations 10000 100000 1000000
+```
+
+`benchmark_kdf` замеряет время PBKDF2-HMAC-SHA256 для указанных чисел итераций, выводит скорость (итераций/с) и сверяет результат с `hashlib`. На CPython 1M итераций занимает несколько минут, на PyPy 3.11 — порядка секунд; результаты замеров для 10k/100k/1M — в [`TESTING.md`](TESTING.md).
+
 ### Хеширование: большой файл и производительность
 
 ```powershell
-python -m sprint_6.scripts.large_file_test --size-bytes 1100000000
-python -m sprint_6.scripts.large_file_hmac_test --size-bytes 1100000000
-python -m sprint_6.scripts.benchmark_hash
+python -m sprint_7.scripts.large_file_test --size-bytes 1100000000
+python -m sprint_7.scripts.large_file_hmac_test --size-bytes 1100000000
+python -m sprint_7.scripts.benchmark_hash
 ```
 
 `large_file_test` создаёт файл > 1 ГБ и сверяет SHA-256/SHA3-256 с `hashlib`; `large_file_hmac_test` делает то же для HMAC-SHA256; `benchmark_hash` замеряет скорость относительно `hashlib`. Результаты — в [`TESTING.md`](TESTING.md).
@@ -553,7 +742,7 @@ python -m sprint_6.scripts.benchmark_hash
 
 ```powershell
 pip install nistrng
-python -m sprint_6.scripts.run_nist_sts --size-mb 1 --data-file nist_test_data.bin
+python -m sprint_7.scripts.run_nist_sts --size-mb 1 --data-file nist_test_data.bin
 ```
 
 Скрипт генерирует 1 МиБ (8 388 608 бит) через `src.csprng.generate_random_bytes` и прогоняет все 15 тестов. Результат последнего запуска: **15/15 PASS** (p-value >= 0.01). Полная таблица p-value, описание процедуры и исправлений Python-реализации — в [`TESTING.md`](TESTING.md).
@@ -562,13 +751,14 @@ python -m sprint_6.scripts.run_nist_sts --size-mb 1 --data-file nist_test_data.b
 
 ```
 cryptocore/
-├── main.py               # точка входа: CLI -> файлы -> шифр
+├── main.py               # точка входа: CLI -> файлы -> шифр / dgst / derive
 ├── pyproject.toml        # пакет и консольная команда cryptocore
 ├── scripts/
 │   ├── run_nist_sts.py   # NIST SP 800-22 на Python (nistrng)
 │   ├── large_file_test.py
 │   ├── large_file_hmac_test.py
 │   ├── large_aad_test.py  # потоковый большой AAD для GCM
+│   ├── benchmark_kdf.py   # замеры PBKDF2 (10k/100k/1M итераций)
 │   └── benchmark_hash.py
 ├── src/
 │   ├── __init__.py
@@ -586,6 +776,11 @@ cryptocore/
 │   │   ├── __init__.py           # AuthenticationError, экспорт AEAD
 │   │   ├── encrypt_then_mac.py   # Encrypt-then-MAC (CTR/CBC/CFB/OFB + HMAC)
 │   │   └── container.py          # формат GCM: nonce || ciphertext || tag
+│   ├── kdf/
+│   │   ├── __init__.py           # экспорт PBKDF2, derive_key, IO ключей
+│   │   ├── pbkdf2.py             # PBKDF2-HMAC-SHA256 (RFC 2898) с нуля
+│   │   ├── hkdf.py               # derive_key: иерархия ключей через HMAC
+│   │   └── key_io.py             # пароль из файла/env, затирание, сырой ключ
 │   ├── iv.py             # генерация и разбор IV
 │   └── models/
 │       ├── __init__.py
@@ -617,7 +812,13 @@ cryptocore/
 │   ├── test_gcm_compat.py
 │   ├── test_gcm_cli.py
 │   ├── test_gcm_file_io.py
-│   └── test_etm.py
+│   ├── test_etm.py
+│   ├── test_pbkdf2_vectors.py
+│   ├── test_derive_key.py
+│   ├── test_kdf_salt.py
+│   ├── test_kdf_compat.py
+│   ├── test_derive_cli.py
+│   └── test_derive_io.py
 ├── TESTING.md            # процедура и результаты тестов
 ├── requirements.txt
 └── README.md
@@ -636,3 +837,5 @@ cryptocore/
 Спринт 5: **HMAC-SHA256** с нуля (RFC 2104) в `src/mac/hmac.py`, `dgst --hmac --key`, проверка HMAC через `--verify`, вывод `HMAC_VALUE INPUT`, запись в `--output`, поддержка stdin; тесты HMAC (131 тест, включая RFC 4231 и проверку подмены), файл 1,1 ГБ под PyPy — match=True; (AES-CMAC — бонус, не реализован).
 
 Спринт 6: **AEAD** — режим **GCM** с нуля (`src/models/gcm.py`: GHASH в GF(2^128), GCTR, nonce 12 байт, тег 16 байт, AAD произвольной длины, в том числе потоково чанками) и **Encrypt-then-MAC** (`src/aead/`: CTR/CBC/CFB/OFB + HMAC-SHA256 с раздельными ключами); CLI `--mode gcm`, `--aad HEX`, `--iv`/`--nonce`, формат файла `nonce || ciphertext || tag`, атомарная запись без выходного файла при ошибке аутентификации; 215 тестов OK (2 пропуска: `sha3sum` и OpenSSL GCM), проверка GCM против NIST SP 800-38D и `pycryptodome`, большой AAD 512 МиБ потоково — match=True.
+
+Спринт 7: **KDF** — **PBKDF2-HMAC-SHA256** с нуля (RFC 2898, `src/kdf/pbkdf2.py`, на основе HMAC-SHA256 из спринта 5) и иерархия ключей `derive_key(master_key, context, length)` (`src/kdf/hkdf.py`); подкоманда `derive` (`--password`/`--password-file`/`--password-env`, `--salt`, `--iterations`, `--length`, `--algorithm`, `--output`), вывод `KEY_HEX  SALT_HEX`, случайный 16-байтный salt, сырой ключ в `--output`, затирание пароля в памяти; 281 тест OK (2 пропуска: `sha3sum` и OpenSSL GCM), совместимость с `hashlib` и `openssl kdf` (SHA-256), PyPy 1M итераций ≈ 7.2 с.
