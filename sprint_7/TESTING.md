@@ -3,10 +3,10 @@
 ## Обычные тесты
 
 ```powershell
-python -m unittest discover -s sprint_6/tests -t . -v
+python -m unittest discover -s sprint_7/tests -t . -v
 ```
 
-На момент спринта 5: **131 тест, все проходят** (1 пропущен, если не установлен `sha3sum`).
+На момент спринта 7: **281 тест, все проходят** (2 пропущены: `sha3sum` не установлен; `openssl enc` в OpenSSL 3.5 не поддерживает AEAD/GCM).
 
 | Файл | Что проверяет |
 |---|---|
@@ -21,6 +21,13 @@ python -m unittest discover -s sprint_6/tests -t . -v
 | `tests/test_hash_avalanche.py` | лавинный эффект: изменение входа меняет 100–156 бит из 256 для обоих алгоритмов |
 | `tests/test_hmac_vectors.py` | HMAC: векторы RFC 4231 (1–4, 6–7), ключи 0…131 байт против `hmac`, пустое сообщение, конструкция ipad/opad, потоковый `update`, ошибки |
 | `tests/test_hmac_cli.py` | CLI HMAC: формат `HMAC_VALUE INPUT`, `--output`, `--verify` (успех, гибкий формат, подмена файла, неверный ключ), ключи 16/64/100 байт, пустой файл, stdin, ошибки аргументов |
+| `tests/test_gcm_vectors.py`, `test_gcm_security.py`, `test_gcm_large_aad.py`, `test_gcm_compat.py` | GCM (спринт 6, TEST-1…TEST-8): NIST SP 800-38D, round-trip, подмена AAD/ct/тега/nonce, проверка тега до расшифрования, уникальность 1000 nonce, потоковый большой AAD, `pycryptodome`, OpenSSL-тест (пропускается при отсутствии AEAD в `openssl enc`) |
+| `tests/test_gcm_cli.py`, `test_gcm_file_io.py`, `test_etm.py` | GCM CLI/IO (`--mode gcm`, `--aad`, `--iv`/`--nonce`, контейнер `nonce||ct||tag`, атомарная запись, отказ без файла) и Encrypt-then-MAC (TEST-9) |
+| `tests/test_pbkdf2_vectors.py` | PBKDF2-HMAC-SHA256: известные ответы (включая RFC 7914), детерминизм, длины 1–100 и multi-block, произвольные пароли/salt, пустые значения, ошибки (TEST-1, TEST-2, TEST-3) |
+| `tests/test_derive_key.py` | Иерархия ключей `derive_key`: детерминизм, формула HMAC, разделение контекстов, разные master key, длины 0…256, ошибки (TEST-5, TEST-6) |
+| `tests/test_kdf_salt.py` | Случайный salt: 16 байт, 1000 уникальных генераций и 1000 запусков `run_derive`, размеры и ошибки (TEST-7) |
+| `tests/test_kdf_compat.py` | Совместимость PBKDF2 с `openssl kdf ... PBKDF2` (SHA-256, `hexpass`/`hexsalt`, разные длины/итерации) и CLI `derive` против OpenSSL (TEST-4) |
+| `tests/test_derive_cli.py`, `test_derive_io.py` | CLI `derive`: аргументы, формат `KEY_HEX  SALT_HEX`, `--output` (сырые байты), пароль из аргумента/файла/env, затирание пароля, ошибки (коды 1/2) |
 
 ## NIST SP 800-22 (TEST-3)
 
@@ -34,7 +41,7 @@ python -m unittest discover -s sprint_6/tests -t . -v
 ### Запуск
 
 ```powershell
-python -m sprint_6.scripts.run_nist_sts --size-mb 1 --data-file nist_test_data.bin
+python -m sprint_7.scripts.run_nist_sts --size-mb 1 --data-file nist_test_data.bin
 ```
 
 Скрипт генерирует случайный файл, переводит его в биты и прогоняет все 15 тестов, выводя для каждого статус, p-value и время.
@@ -103,7 +110,7 @@ python -m sprint_6.scripts.run_nist_sts --size-mb 1 --data-file nist_test_data.b
 Скрипт:
 
 ```powershell
-python -m sprint_6.scripts.large_file_test --size-bytes 1100000000
+python -m sprint_7.scripts.large_file_test --size-bytes 1100000000
 ```
 
 - **SHA-256**, файл 1 100 000 000 байт (> 1 ГиБ), запуск под PyPy 3.11:
@@ -120,7 +127,7 @@ python -m sprint_6.scripts.large_file_test --size-bytes 1100000000
 ### Производительность (TEST-6, CPython 3.14, чтение файла кусками по 8192 байта)
 
 ```powershell
-python -m sprint_6.scripts.benchmark_hash
+python -m sprint_7.scripts.benchmark_hash
 ```
 
 | Алгоритм | Размер | Наша, с | `hashlib`, с | Наша, МБ/с | Замедление |
@@ -158,7 +165,7 @@ python -m sprint_6.scripts.benchmark_hash
 Скрипт:
 
 ```powershell
-python -m sprint_6.scripts.large_file_hmac_test --size-bytes 1100000000
+python -m sprint_7.scripts.large_file_hmac_test --size-bytes 1100000000
 ```
 
 Результат для файла 1 100 000 000 байт (> 1 ГиБ) под PyPy 3.11 (ключ 32 байта, чтение кусками):
@@ -175,49 +182,106 @@ python -m sprint_6.scripts.large_file_hmac_test --size-bytes 1100000000
 
 > Итог по тестам спринта 5: **131 тест, OK (skipped=1)** — пропущен только `sha3sum` из спринта 4.
 
-## GCM ? AEAD (?????? 6)
+## GCM и AEAD (спринт 6)
 
-### ????????? ?????? (TEST-1, TEST-6)
+### Известные ответы (TEST-1, TEST-6)
 
-- ??????? NIST SP 800-38D (?????? 1?5): ?????? ?????, ???? ????, 64 ?????, 60 ???? + AAD 20 ????, 64-?????? nonce + AAD ? ????????? ? ??? ???????, ????????????? ?????????? ???????? ?????.
-- ?????? ? `pycryptodome AES.MODE_GCM`: nonce 12/8/16/60 ????, ???????? ????? 0/1/15/16/17/100 ????, AAD 0/1/16/23 ???? ? ?????? ?????????? ?????????? `nonce + ciphertext + tag`.
-- ?????? AAD (?? ????????? ? ????? `b""`) ???? ?????????? ?????????; ?????? ???????? ????? ? AAD ? ??? ???? ?????????????? ?????????.
+- Векторы NIST SP 800-38D (случаи 1–5): пустой текст, один блок, 64 байта, 60 байт + AAD 20 байт, 64-битный nonce + AAD — шифртекст и тег совпали, расшифрование возвращает исходный текст.
+- Сверка с `pycryptodome AES.MODE_GCM`: nonce 12/8/16/60 байт, открытый текст 0/1/15/16/17/100 байт, AAD 0/1/16/23 байт — полное побайтовое совпадение `nonce + ciphertext + tag`.
+- Пустой AAD (по умолчанию и явный `b""`) даёт одинаковый результат; пустой открытый текст с AAD и без него обрабатывается корректно.
 
-### ?????? ???? ? ??????? ?????? (TEST-2, TEST-3, TEST-4, TEST-9)
+### Полный цикл и подмена данных (TEST-2, TEST-3, TEST-4, TEST-9)
 
-- Round-trip GCM: nonce 12/8/16/60 ????, ????? 0?255 ????, AAD 0?33 ????? ? ??? ??????.
-- ???????? AAD (??????, ?????????? ?????????/?????? ????, ?????? ?????) ? `AuthenticationError`; ????? CLI ? ??? 1, `Authentication failed`, ???????? ???? ?? ?????????.
-- ????????? ???????: ??? 256 ??? ?????????? ? ???? ??? 16-???????? ??????, ??? 128 ??? ???? ??? ??????? ??????, ??? 96 ??? nonce ? ?????? ??????? ?????????.
-- ????????, ?????????? ?????, ???????? ?????, ???????? ???? ? `AuthenticationError`.
-- ??? ??????????? ?? ?????????????: ??? ??????? ???? ??? `_gctr`/`_decrypt_fn` ?? ??????????.
-- Encrypt-then-MAC: round-trip CTR/CBC/CFB/OFB; ????? `K_e = SHA256(master || "enc")[:16]`, `K_m = SHA256(master || "mac")`; ??? `T = HMAC(K_m, C || AAD)`; ??????? AAD/??????????/???? (??? 256 ??? ????), ???????? ????, ???????? ? ?????? ?????? ? `AuthenticationError`.
+- Round-trip GCM: nonce 12/8/16/60 байт, текст 0…255 байт, AAD 0…33 байта — без ошибок.
+- Неверный AAD (пустой, изменённый последний/первый байт, другая длина) → `AuthenticationError`; через CLI — код 1, `Authentication failed`, выходной файл не создаётся.
+- Побитовая подмена: все 256 бит шифртекста и тега для 16-байтного текста, все 128 бит тега для пустого текста, все 96 бит nonce — каждый вариант отвергнут.
+- Усечение, добавление байта, удаление байта, неверный ключ — `AuthenticationError`.
+- Тег проверяется до расшифрования: при подмене тега шаг `_gctr`/`_decrypt_fn` не вызывается.
+- Encrypt-then-MAC: round-trip CTR/CBC/CFB/OFB; ключи `K_e = SHA256(master || "enc")[:16]`, `K_m = SHA256(master || "mac")`; тег `T = HMAC(K_m, C || AAD)`; подмена AAD/шифртекста/тега (все 256 бит тега), неверный ключ, короткие и лишние данные → `AuthenticationError`.
 
-### ???????????? nonce (TEST-5)
+### Уникальность nonce (TEST-5)
 
-- 1000 ??????????? `GCM(key).nonce` ? 1000 ?????????? 12-??????? ????????.
-- 1000 ??????? `encrypt()` ?????? ?????????? `GCM(key)` ? 1000 ?????????? nonce ? ???????????.
-- `EncryptThenMAC`: 1000 ????????? 16-??????? nonce ?????????.
+- 1000 экземпляров `GCM(key).nonce` — 1000 уникальных 12-байтных значений.
+- 1000 вызовов `encrypt()` одного экземпляра `GCM(key)` — 1000 уникальных nonce и шифртекстов.
+- `EncryptThenMAC`: 1000 случайных 16-байтных nonce уникальны.
 
-### ??????? AAD (TEST-7)
+### Большой AAD (TEST-7)
 
-AAD ????? ?????????? ??? `bytes` ??? ??? ??????????? ????? ?????? (`Iterable[bytes]`); GHASH ???????????? ????? ????????, ??????? ?????, ???????????? ??????? ??????.
+AAD можно передавать как `bytes` или как итерируемый набор чанков (`Iterable[bytes]`); GHASH обрабатывает чанки потоково, включая блоки, пересекающие границы чанков.
 
-??????:
+Скрипт:
 
 ```powershell
-python -m sprint_6.scripts.large_aad_test --size-mb 512 --chunk-kb 1024
-python -m sprint_6.scripts.large_aad_test --size-mb 64 --chunk-kb 64 --verify-decrypt
+python -m sprint_7.scripts.large_aad_test --size-mb 512 --chunk-kb 1024
+python -m sprint_7.scripts.large_aad_test --size-mb 64 --chunk-kb 64 --verify-decrypt
 ```
 
-?????????? (CPython 3.14):
+Результаты (CPython 3.14):
 
-- 64 ??? AAD ??????? ?? 64 ???, ? ????????? ?????????????: `match=True`, roundtrip=True; ?????????? 10.02 ?, ????????????? 8.97 ?.
-- 512 ??? AAD ??????? ?? 1 ??? (512 ??????): ??? ???/????????? `3ed4465d60cbf345c4ab28bba21d6b95644ad8f3604bd2acd8ee8799f96af7717db92b2dc82c1cb6` ?????? ? `pycryptodome`, **match=True**, 73.53 ? (6.96 ???/?).
-- ? ????? `test_gcm_large_aad.py`: ??? ????????? 2 ??? AAD ??????? `tracemalloc` ????????? ??? < 1 ??? (AAD ?? ????????????? ? ??????); 16 ??? AAD ????????? ? `pycryptodome`.
+- 64 МиБ AAD чанками по 64 КиБ, с проверкой расшифрования: `match=True`, roundtrip=True; шифрование 10.02 с, расшифрование 8.97 с.
+- 512 МиБ AAD чанками по 1 МиБ (512 чанков): наш тег/шифртекст `3ed4465d60cbf345c4ab28bba21d6b95644ad8f3604bd2acd8ee8799f96af7717db92b2dc82c1cb6` совпал с `pycryptodome`, **match=True**, 73.53 с (6.96 МиБ/с).
+- В тесте `test_gcm_large_aad.py`: при обработке 2 МиБ AAD чанками `tracemalloc` фиксирует пик < 1 МиБ (AAD не накапливается в памяти); 16 МиБ AAD совпадают с `pycryptodome`.
 
-### OpenSSL-????????????? (TEST-8, Should)
+### OpenSSL-совместимость (TEST-8, Should)
 
-`openssl enc -aes-128-gcm` ? OpenSSL 3.5.5 ??????????? ??????? `enc: AEAD ciphers not supported` (AEAD-?????? ?? ?????????????? ??????????? `enc`, ????? `-aad` ???????????). ???? `test_openssl_gcm_encryption_compatibility` ????????????? ???????????? ? ???? ????????; ????????????? ????????? ????? ??????????? ?????????? `pycryptodome AES.MODE_GCM`.
+`openssl enc -aes-128-gcm` в OpenSSL 3.5.5 завершается ошибкой `enc: AEAD ciphers not supported` (AEAD-режимы не поддерживаются подкомандой `enc`, опция `-aad` отсутствует). Тест `test_openssl_gcm_encryption_compatibility` автоматически пропускается с этой причиной; совместимость проверена через независимую реализацию `pycryptodome AES.MODE_GCM`.
 
-> ???? ?? ?????? ??????? 6: **215 ??????, OK (skipped=2)** ? ????????? `sha3sum` (??? ???????) ? OpenSSL GCM (?? ?????????????? `openssl enc`).
+## KDF (спринт 7)
 
+### Известные ответы PBKDF2-HMAC-SHA256 (TEST-1)
+
+- Входы RFC 6070, но с PRF HMAC-SHA256:
+  - `password`/`salt`, 1 итерация, 20 байт → `120fb6cffcf8b32c43e7225256c4f837a86548c9`;
+  - `password`/`salt`, 2 итерации, 20 байт → `ae4d0c95af6b46d32d0adff928f06dd02a303f8e`;
+  - `password`/`salt`, 4096 итераций, 20 байт → `c5e478d59288c841aa530db6845c4c8d962893a0`;
+  - `password`/`salt`, 4096 итераций, 32 байта → `c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a`;
+  - `passwordPASSWORDpassword` / `saltSALTsaltSALTsaltSALTsaltSALTsalt`, 4096 итераций, 25 байт → `348c89dbcbd32b2f32d814b8116e84cf2b17347ebc1800181c`;
+  - `pass\x00word` / `sa\x00lt`, 4096 итераций, 16 байт → `89b69d0516f829893c696226650a8687`;
+  - `passwd`/`salt`, 1 итерация, 64 байта (вектор RFC 7914 для PBKDF2-HMAC-SHA256) → `55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783`.
+- Все значения совпадают с `hashlib.pbkdf2_hmac('sha256', ...)`.
+- Важно: примеры «RFC 6070» в `m7.md` (`password`/`salt`, 1 итерация, 20 байт → `0c60c80f...`) — это векторы PBKDF2-**HMAC-SHA1**; для PBKDF2-HMAC-SHA256 правильный ответ `120fb6cf...` (он и проверяется).
+
+### Детерминизм и длины (TEST-2, TEST-3)
+
+- Повторные вызовы с одинаковыми параметрами дают одинаковый ключ; изменение password, salt или iterations меняет результат.
+- Длины ключа 1–100 байт (каждая длина) совпадают с `hashlib`; дополнительные multi-block длины 31, 32, 33, 63, 64, 65, 96, 97, 128, 255, 256.
+- Пароли и salt произвольной длины (0, 1, 15, 16, 63, 64, 65, 100, 256), бинарные (включая `\x00`), UTF-8, `str`/hex-строка salt/`bytearray`/`memoryview`, пустые пароль и salt.
+
+### Совместимость с OpenSSL (TEST-4)
+
+- `openssl kdf -keylen 32 -kdfopt digest:SHA256 -kdfopt pass:test -kdfopt salt:1234567890abcdef -kdfopt iter:1000 PBKDF2` → `9c:b0:9c:...:44:10`, совпадает с `pbkdf2_hmac_sha256(b"test", b"1234567890abcdef", 1000, 32)`.
+- Важно: без `-kdfopt digest:SHA256` OpenSSL 3.5.5 для PBKDF2 использует по умолчанию SHA-1 (`41:7f:1c:...:34:e7`), поэтому для проверки PBKDF2-HMAC-SHA256 нужно явно указывать `digest:SHA256`.
+- Проверены `hexpass`/`hexsalt` (включая бинарные байты `00 ff ...`), длины 1/16/20/64/100, итерации 1…100, а также CLI `derive` против OpenSSL (с ascii-salt и с hexsalt).
+
+### Иерархия ключей (TEST-5, TEST-6)
+
+- `derive_key(master, context, length)` детерминирован, совпадает с ручной формулой `HMAC(master, context_utf8 || counter_be32)` (счётчик с 1), поддерживает длины 0…256 (включая несколько блоков).
+- Контексты `encryption`, `authentication`, `signing`, `mac`, `kdf`, варианты регистра/пробелов/юникода/пустой дают попарно разные ключи из одного master key.
+- Разные master key дают разные ключи; иерархия `master → submaster → sub-encryption/sub-authentication` даёт уникальные ключи и совпадает с повторным вызовом `derive_key`.
+
+### Случайный salt (TEST-7)
+
+- `generate_salt()` / `resolve_salt(None)` — 16 байт через CSPRNG (`os.urandom`); 1000 генераций — 1000 уникальных 16-байтных значений; в 1000 солях встречается более 200 различных значений байт.
+- 1000 запусков `run_derive` с `salt=None` (с подменённым PBKDF2 для скорости) — 1000 уникальных 32-hex salt.
+- `resolve_salt` с явным salt возвращает его байты; `generate_salt(size)` поддерживает размеры 1…64 байт, отклоняет 0/отрицательные/нецелые значения.
+
+### Производительность (TEST-8, Should)
+
+Скрипт:
+
+```powershell
+python -m sprint_7.scripts.benchmark_kdf --iterations 10000 100000 1000000
+```
+
+Замеры на текущей машине (возможна фоновая нагрузка CPU):
+
+| Реализация | 10 000 итераций | 100 000 итераций | 1 000 000 итераций | match с `hashlib` |
+|---|---:|---:|---:|---|
+| CPython 3.14 | 7.345 с (≈1 362 итер/с) | 59.213 с (≈1 689 итер/с) | не замерялось (≈10 мин при данной нагрузке) | True |
+| PyPy 3.11 | 0.193 с | 0.827 с | 7.211 с (≈138 686 итер/с) | True |
+
+- PyPy JIT ускоряет чистую Python-реализацию PBKDF2 в десятки раз; для 1M итераций рекомендуется PyPy (как и для больших хешей в спринтах 4–5).
+- Реализация оптимизирована: ipad/opad-состояния HMAC и SHA-256 предвычисляются один раз на пароль, каждая итерация для 32-байтного `U` требует двух SHA-256 компрессий (внутренний и внешний хеш) вместо трёх и создания новых объектов HMAC.
+- `hashlib.pbkdf2_hmac` использует C-реализацию OpenSSL и ожидаемо быстрее чистой Python-реализации; значения времени зависят от загрузки CPU.
+
+> Итог по тестам спринта 7: **281 тест, OK (skipped=2)** — пропущены `sha3sum` (нет утилиты) и OpenSSL GCM (`openssl enc` не поддерживает AEAD).

@@ -3,7 +3,10 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from ..csprng import generate_random_bytes
 from ..file_io import read_file, write_file_atomic
+
+DEFAULT_SALT_BYTES = 16
 
 
 def read_password(
@@ -35,6 +38,22 @@ def read_password(
             f"environment variable is not set: {password_env}"
         )
     return bytearray(environment_value.encode("utf-8"))
+
+
+def generate_salt(size: int = DEFAULT_SALT_BYTES) -> bytes:
+    if isinstance(size, bool) or not isinstance(size, int):
+        raise TypeError("salt size must be an integer")
+    if size < 1:
+        raise ValueError("salt size must be at least 1")
+    return generate_random_bytes(size)
+
+
+def resolve_salt(salt: bytes | None) -> bytes:
+    if salt is None:
+        return generate_salt(DEFAULT_SALT_BYTES)
+    if not isinstance(salt, (bytes, bytearray, memoryview)):
+        raise TypeError("salt must be bytes-like or None")
+    return bytes(salt)
 
 
 def wipe_bytes(buffer: bytearray) -> None:

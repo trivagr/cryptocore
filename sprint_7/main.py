@@ -35,6 +35,7 @@ from src.iv import generate_iv, prepend_iv, split_iv
 from src.kdf import (
     pbkdf2_hmac_sha256,
     read_password,
+    resolve_salt,
     wipe_bytes,
     write_key_file,
 )
@@ -63,7 +64,6 @@ _DECRYPT = {
 }
 
 _HASH_CHUNK_SIZE = 8192
-_DERIVE_SALT_SIZE = 16
 
 
 def _run_ecb(config: Config, data: bytes) -> bytes:
@@ -189,11 +189,7 @@ def run_dgst(config: DgstConfig) -> int:
 
 
 def run_derive(config: DeriveConfig) -> int:
-    salt = (
-        config.salt
-        if config.salt is not None
-        else generate_random_bytes(_DERIVE_SALT_SIZE)
-    )
+    salt = resolve_salt(config.salt)
     password = read_password(
         config.password, config.password_file, config.password_env
     )
