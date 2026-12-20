@@ -41,8 +41,11 @@ class Config:
 @dataclass(frozen=True)
 class DgstConfig:
     algorithm: str
-    input_name: str  # путь к файлу или "-" для stdin
+    input_name: str
     output_path: Path | None = None
+    hmac: bool = False
+    key: bytes | None = None
+    verify_path: Path | None = None
 
     @property
     def is_stdin(self) -> bool:
@@ -256,7 +259,32 @@ def build_dgst_parser() -> argparse.ArgumentParser:
         metavar="FILE",
         help="write the digest line to FILE instead of stdout",
     )
+    parser.add_argument(
+        "--hmac",
+        action="store_true",
+        help="compute HMAC-SHA256 using --key",
+    )
+    parser.add_argument(
+        "--key",
+        metavar="HEX",
+        help="HMAC key as a hexadecimal string of arbitrary length",
+    )
+    parser.add_argument(
+        "--verify",
+        dest="verify_file",
+        metavar="FILE",
+        help="verify a file containing an expected HMAC value",
+    )
     return parser
+
+
+def _parse_hmac_key(value: str) -> bytes:
+    if len(value) % 2 != 0:
+        raise CliError("--key must contain an even number of hex characters")
+    try:
+        return bytes.fromhex(value)
+    except ValueError:
+        raise CliError("--key must be a hexadecimal string (0-9, a-f)") from None
 
 
 def parse_dgst_args(argv: list[str] | None = None) -> DgstConfig:
@@ -267,6 +295,24 @@ def parse_dgst_args(argv: list[str] | None = None) -> DgstConfig:
     if not input_name:
         raise CliError("--input must not be empty")
 
+    hmac_mode = bool(args.hmac)
+    key: bytes | None = None
+    if hmac_mode:
+        if algorithm != "sha256":
+            raise CliError("--hmac supports only --algorithm sha256")
+        if args.key is None:
+            raise CliError("--key is required with --hmac")
+        key = _parse_hmac_key(args.key)
+    elif args.key is not None:
+        raise CliError("--key is only allowed with --hmac")
+
+    verify_path = Path(args.verify_file) if args.verify_file else None
+    if verify_path is not None:
+        if not hmac_mode:
+            raise CliError("--verify requires --hmac")
+        if args.output_file:
+            raise CliError("--verify cannot be combined with --output")
+
     output_path = Path(args.output_file) if args.output_file else None
     if output_path is not None and input_name != "-":
         if Path(input_name).absolute() == output_path.absolute():
@@ -276,4 +322,7 @@ def parse_dgst_args(argv: list[str] | None = None) -> DgstConfig:
         algorithm=algorithm,
         input_name=input_name,
         output_path=output_path,
+        hmac=hmac_mode,
+        key=key,
+        verify_path=verify_path,
     )

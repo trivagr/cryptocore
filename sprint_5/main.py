@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import sys
 from dataclasses import replace
+from hmac import compare_digest
 
 from src.cli_parser import CliError, Config, DgstConfig, parse_args, parse_dgst_args
 from src.csprng import generate_random_bytes
 from src.file_io import FileIOError, iter_file_chunks, read_file, write_file
 from src.hash import create_hash, format_digest_line
 from src.iv import generate_iv, prepend_iv, split_iv
+from src.mac import HMAC, format_hmac_line
 from src.models.cbc import cbc_decrypt, cbc_encrypt
 from src.models.cfb import cfb_decrypt, cfb_encrypt
 from src.models.common import AES128_KEY_SIZE, CryptoError
@@ -67,8 +69,12 @@ def run(config: Config) -> None:
     write_file(config.output_path, result)
 
 
-def run_dgst(config: DgstConfig) -> None:
-    hasher = create_hash(config.algorithm)
+def run_dgst(config: DgstConfig) -> int:
+    if config.hmac:
+        hasher = HMAC(config.key)
+    else:
+        hasher = create_hash(config.algorithm)
+
     if config.is_stdin:
         stream = sys.stdin.buffer
         try:
@@ -83,12 +89,29 @@ def run_dgst(config: DgstConfig) -> None:
         for chunk in iter_file_chunks(config.input_name, _HASH_CHUNK_SIZE):
             hasher.update(chunk)
 
-    line = format_digest_line(hasher.hexdigest(), config.input_name)
+    if config.hmac:
+        computed = hasher.hexdigest()
+        if config.verify_path is not None:
+            expected_text = read_file(config.verify_path).decode("utf-8", errors="replace")
+            parts = expected_text.split()
+            if not parts:
+                raise FileIOError(f"expected HMAC file is empty: {config.verify_path}")
+            expected = parts[0].lower()
+            if compare_digest(computed, expected):
+                print("[OK] HMAC verification successful")
+                return 0
+            print("[ERROR] HMAC verification failed", file=sys.stderr)
+            return 1
+        line = format_hmac_line(computed, config.input_name)
+    else:
+        line = format_digest_line(hasher.hexdigest(), config.input_name)
+
     payload = (line + "\n").encode("utf-8")
     if config.output_path is not None:
         write_file(config.output_path, payload)
     else:
         sys.stdout.buffer.write(payload)
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -102,11 +125,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"cryptocore: error: {exc}", file=sys.stderr)
             return 2
         try:
-            run_dgst(dgst_config)
+            return run_dgst(dgst_config)
         except FileIOError as exc:
             print(f"cryptocore: error: {exc}", file=sys.stderr)
             return 1
-        return 0
 
     try:
         config = parse_args(argv)

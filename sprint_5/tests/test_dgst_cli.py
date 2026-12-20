@@ -141,7 +141,6 @@ class DgstCliTest(unittest.TestCase):
     def test_encryption_flags_rejected(self) -> None:
         path = self.write_file("abc.txt", b"abc")
         bad_options = (
-            ("--key", "00" * 16),
             ("--mode", "ecb"),
             ("--encrypt",),
             ("--decrypt",),
@@ -154,6 +153,14 @@ class DgstCliTest(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 2)
                 self.assertIn(b"unrecognized arguments", result.stderr)
+
+    def test_key_without_hmac_rejected(self) -> None:
+        path = self.write_file("abc.txt", b"abc")
+        result = self.run_cli(
+            "--algorithm", "sha256", "--key", "00" * 16, "--input", str(path)
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn(b"--key is only allowed with --hmac", result.stderr)
 
     def test_unsupported_algorithm(self) -> None:
         path = self.write_file("abc.txt", b"abc")
