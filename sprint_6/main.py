@@ -6,9 +6,22 @@ import sys
 from dataclasses import replace
 from hmac import compare_digest
 
+from src.aead import (
+    AuthenticationError,
+    pack_gcm_container,
+    read_gcm_file,
+    unpack_gcm_container,
+    write_gcm_file,
+)
 from src.cli_parser import CliError, Config, DgstConfig, parse_args, parse_dgst_args
 from src.csprng import generate_random_bytes
-from src.file_io import FileIOError, iter_file_chunks, read_file, write_file
+from src.file_io import (
+    FileIOError,
+    iter_file_chunks,
+    read_file,
+    write_file,
+    write_file_atomic,
+)
 from src.hash import create_hash, format_digest_line
 from src.iv import generate_iv, prepend_iv, split_iv
 from src.mac import HMAC, format_hmac_line
@@ -57,23 +70,58 @@ def _run_iv_mode(config: Config, data: bytes) -> bytes:
     return _DECRYPT[config.mode](ciphertext, config.key, iv)
 
 
-def _run_gcm(config: Config, data: bytes) -> bytes:
+def _with_key(config: Config) -> Config:
+    if config.key is not None:
+        return config
+    key = generate_random_bytes(AES128_KEY_SIZE)
+    print(f"[INFO] Generated random key: {key.hex()}", flush=True)
+    return replace(config, key=key)
+
+
+def _decrypt_gcm_explicit_nonce(config: Config, data: bytes) -> bytes:
+    cipher = GCM(config.key, nonce=config.iv)
+    try:
+        return cipher.decrypt(config.iv + data, config.aad)
+    except AuthenticationError:
+        prefix = data[:GCM.nonce_size]
+        if (
+            len(data) >= GCM.nonce_size + GCM.tag_size
+            and prefix == config.iv
+        ):
+            return cipher.decrypt(data, config.aad)
+        raise
+
+
+def _run_gcm(config: Config) -> None:
     if config.is_encrypt:
-        return GCM(config.key).encrypt(data, config.aad)
+        data = read_file(config.input_path)
+        config = _with_key(config)
+        container = GCM(config.key).encrypt(data, config.aad)
+        nonce, ciphertext, tag = unpack_gcm_container(container)
+        write_gcm_file(config.output_path, nonce, ciphertext, tag)
+        return
+
     if config.iv is not None:
-        return GCM(config.key, nonce=config.iv).decrypt(config.iv + data, config.aad)
-    return GCM(config.key).decrypt(data, config.aad)
+        data = read_file(config.input_path)
+        config = _with_key(config)
+        result = _decrypt_gcm_explicit_nonce(config, data)
+        write_file_atomic(config.output_path, result)
+        return
+
+    nonce, ciphertext, tag = read_gcm_file(config.input_path)
+    config = _with_key(config)
+    container = pack_gcm_container(nonce, ciphertext, tag)
+    result = GCM(config.key, nonce=nonce).decrypt(container, config.aad)
+    write_file_atomic(config.output_path, result)
 
 
 def run(config: Config) -> None:
-    data = read_file(config.input_path)
-    if config.key is None:
-        key = generate_random_bytes(AES128_KEY_SIZE)
-        print(f"[INFO] Generated random key: {key.hex()}", flush=True)
-        config = replace(config, key=key)
     if config.mode == "gcm":
-        result = _run_gcm(config, data)
-    elif config.mode == "ecb":
+        _run_gcm(config)
+        return
+    data = read_file(config.input_path)
+    config = _with_key(config)
+    if config.mode == "ecb":
         result = _run_ecb(config, data)
     else:
         result = _run_iv_mode(config, data)

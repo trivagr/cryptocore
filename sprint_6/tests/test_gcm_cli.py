@@ -132,6 +132,77 @@ class GcmCliTest(unittest.TestCase):
         self.assertIn("Authentication failed", decrypt.stderr)
         self.assertEqual(decrypt.stdout, "")
         self.assertFalse(decrypted.exists())
+        self.assertEqual(
+            sorted(p.name for p in self.tmp.iterdir()),
+            ["wrongaad.bin", "wrongaad.bin.enc"],
+        )
+
+    def test_decrypt_explicit_nonce_accepts_full_container(self) -> None:
+        data = b"full container with explicit nonce"
+        plain, encrypted, result = self.encrypt(data, "full.bin", AAD)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        nonce_hex = encrypted.read_bytes()[:12].hex()
+        for option in ("--iv", "--nonce"):
+            with self.subTest(option=option):
+                decrypted = self.tmp / f"full_{option[2:]}.dec"
+                decrypt = self.run_cli(
+                    "--algorithm", "aes", "--mode", "gcm", "--decrypt",
+                    "--key", KEY, option, nonce_hex, "--aad", AAD,
+                    "--input", str(encrypted), "--output", str(decrypted),
+                )
+                self.assertEqual(decrypt.returncode, 0, decrypt.stderr)
+                self.assertEqual(decrypted.read_bytes(), data)
+
+    def test_decrypt_with_wrong_explicit_nonce_fails_without_output(self) -> None:
+        plain, encrypted, result = self.encrypt(b"nonce check", "nonce.bin", AAD)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        wrong_nonce = "00" * 12
+        out = self.tmp / "nonce.dec"
+        decrypt = self.run_cli(
+            "--algorithm", "aes", "--mode", "gcm", "--decrypt",
+            "--key", KEY, "--nonce", wrong_nonce, "--aad", AAD,
+            "--input", str(encrypted), "--output", str(out),
+        )
+        self.assertEqual(decrypt.returncode, 1)
+        self.assertIn("Authentication failed", decrypt.stderr)
+        self.assertFalse(out.exists())
+
+    def test_binary_aad_with_zero_and_ff_bytes(self) -> None:
+        data = b"binary associated data"
+        aad = "00ff10a5007f80ff" * 3
+        plain, encrypted, result = self.encrypt(data, "binary_aad.bin", aad.upper())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        decrypted = self.tmp / "binary_aad.dec"
+        decrypt = self.run_cli(
+            "--algorithm", "aes", "--mode", "gcm", "--decrypt",
+            "--key", KEY, "--aad", aad,
+            "--input", str(encrypted), "--output", str(decrypted),
+        )
+        self.assertEqual(decrypt.returncode, 0, decrypt.stderr)
+        self.assertEqual(decrypted.read_bytes(), data)
+
+        bad = self.tmp / "binary_aad_bad.dec"
+        fail = self.run_cli(
+            "--algorithm", "aes", "--mode", "gcm", "--decrypt",
+            "--key", KEY, "--aad", aad[:-2] + "fe",
+            "--input", str(encrypted), "--output", str(bad),
+        )
+        self.assertEqual(fail.returncode, 1)
+        self.assertIn("Authentication failed", fail.stderr)
+        self.assertFalse(bad.exists())
+
+    def test_missing_output_directory_returns_1_without_creating_file(self) -> None:
+        plain, encrypted, result = self.encrypt(b"dir check", "dircheck.bin", AAD)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = self.tmp / "missing_dir" / "out.dec"
+        decrypt = self.run_cli(
+            "--algorithm", "aes", "--mode", "gcm", "--decrypt",
+            "--key", KEY, "--aad", AAD,
+            "--input", str(encrypted), "--output", str(out),
+        )
+        self.assertEqual(decrypt.returncode, 1)
+        self.assertIn("output directory does not exist", decrypt.stderr)
+        self.assertFalse(out.exists())
 
     def test_tampered_ciphertext_and_tag_fail_without_output_file(self) -> None:
         plain, encrypted, result = self.encrypt(b"tamper me please", "tamper.bin", AAD)

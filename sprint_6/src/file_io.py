@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import tempfile
 from pathlib import Path
 
 
@@ -41,6 +43,42 @@ def write_file(path: str | Path, data: bytes) -> None:
         raise FileIOError(f"permission denied while writing: {path}") from None
     except OSError as exc:
         raise FileIOError(f"cannot write {path}: {exc}") from exc
+
+
+def write_file_atomic(path: str | Path, data: bytes) -> None:
+
+    path = Path(path)
+    if path.is_dir():
+        raise FileIOError(f"output path is a directory: {path}")
+    if not path.parent.exists():
+        raise FileIOError(f"output directory does not exist: {path}")
+    payload = bytes(data)
+    tmp_path: Path | None = None
+    try:
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
+        )
+        tmp_path = Path(tmp_name)
+        with os.fdopen(fd, "wb") as file:
+            file.write(payload)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(tmp_path, path)
+        tmp_path = None
+    except IsADirectoryError:
+        raise FileIOError(f"output path is a directory: {path}") from None
+    except FileNotFoundError:
+        raise FileIOError(f"output directory does not exist: {path}") from None
+    except PermissionError:
+        raise FileIOError(f"permission denied while writing: {path}") from None
+    except OSError as exc:
+        raise FileIOError(f"cannot write {path}: {exc}") from exc
+    finally:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def iter_file_chunks(path: str | Path, chunk_size: int = 8192):
