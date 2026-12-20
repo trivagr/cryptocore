@@ -3,10 +3,10 @@
 ## Обычные тесты
 
 ```powershell
-python -m unittest discover -s sprint_4/tests -t . -v
+python -m unittest discover -s sprint_5/tests -t . -v
 ```
 
-На момент спринта 4: **111 тестов, все проходят** (1 пропущен, если не установлен `sha3sum`).
+На момент спринта 5: **131 тест, все проходят** (1 пропущен, если не установлен `sha3sum`).
 
 | Файл | Что проверяет |
 |---|---|
@@ -19,6 +19,8 @@ python -m unittest discover -s sprint_4/tests -t . -v
 | `tests/test_sha3_256.py` | векторы NIST, пустой вход, 1 млн `a`, границы rate (134–137, 271–273), потоковые `update`/`digest` |
 | `tests/test_dgst_cli.py` | формат `HASH  PATH`, `--output`, stdin `-`, ошибки файлов, запрет аргументов шифрования, неизвестный алгоритм, совместимость с `sha256sum`, `sha3sum`, OpenSSL |
 | `tests/test_hash_avalanche.py` | лавинный эффект: изменение входа меняет 100–156 бит из 256 для обоих алгоритмов |
+| `tests/test_hmac_vectors.py` | HMAC: векторы RFC 4231 (1–4, 6–7), ключи 0…131 байт против `hmac`, пустое сообщение, конструкция ipad/opad, потоковый `update`, ошибки |
+| `tests/test_hmac_cli.py` | CLI HMAC: формат `HMAC_VALUE INPUT`, `--output`, `--verify` (успех, гибкий формат, подмена файла, неверный ключ), ключи 16/64/100 байт, пустой файл, stdin, ошибки аргументов |
 
 ## NIST SP 800-22 (TEST-3)
 
@@ -32,7 +34,7 @@ python -m unittest discover -s sprint_4/tests -t . -v
 ### Запуск
 
 ```powershell
-python -m sprint_4.scripts.run_nist_sts --size-mb 1 --data-file nist_test_data.bin
+python -m sprint_5.scripts.run_nist_sts --size-mb 1 --data-file nist_test_data.bin
 ```
 
 Скрипт генерирует случайный файл, переводит его в биты и прогоняет все 15 тестов, выводя для каждого статус, p-value и время.
@@ -101,7 +103,7 @@ python -m sprint_4.scripts.run_nist_sts --size-mb 1 --data-file nist_test_data.b
 Скрипт:
 
 ```powershell
-python -m sprint_4.scripts.large_file_test --size-bytes 1100000000
+python -m sprint_5.scripts.large_file_test --size-bytes 1100000000
 ```
 
 - **SHA-256**, файл 1 100 000 000 байт (> 1 ГиБ), запуск под PyPy 3.11:
@@ -118,7 +120,7 @@ python -m sprint_4.scripts.large_file_test --size-bytes 1100000000
 ### Производительность (TEST-6, CPython 3.14, чтение файла кусками по 8192 байта)
 
 ```powershell
-python -m sprint_4.scripts.benchmark_hash
+python -m sprint_5.scripts.benchmark_hash
 ```
 
 | Алгоритм | Размер | Наша, с | `hashlib`, с | Наша, МБ/с | Замедление |
@@ -133,3 +135,42 @@ python -m sprint_4.scripts.benchmark_hash
 | sha3-256 | 8 МБ | 54.147 | 0.0379 | 0.155 | 1429.8× |
 
 `hashlib` использует C-реализацию OpenSSL, поэтому ожидаемо быстрее чистой Python-реализации; значения зависят от загрузки CPU.
+
+## HMAC и `dgst --hmac` (спринт 5)
+
+### Известные ответы (TEST-1) и ключи (TEST-5)
+
+- RFC 4231 (HMAC-SHA256), случаи 1–4, 6–7 — пройдены (как через `HMAC.compute`, так и через потоковый `update`).
+- Ключи длин 0, 1, 16, 63, 64, 65, 100, 131 байт — совпадение с `hmac.new(..., hashlib.sha256)`.
+- Пустое сообщение (TEST-6) — совпадает со `stdlib hmac`.
+- Конструкция `ipad=0x36` / `opad=0x5c`, потоковый `update`, неразрушающий `digest`, ошибки типов — проверены.
+
+### Проверка, подмена, ключи (TEST-2, TEST-3, TEST-4)
+
+- `--verify` успешно проверяет HMAC, сгенерированный самим инструментом (`[OK] HMAC verification successful`, код 0), в том числе при лишних пробелах/верхнем регистре/другом имени файла в файле проверки.
+- Изменение одного байта входного файла → `[ERROR] HMAC verification failed`, код 1.
+- Проверка с другим ключом → `[ERROR] HMAC verification failed`, код 1.
+- Ключи 16/64/100 байт через CLI: генерация и проверка проходят.
+- Пустой файл: HMAC генерируется и проверяется корректно.
+
+### Большой файл (TEST-7)
+
+Скрипт:
+
+```powershell
+python -m sprint_5.scripts.large_file_hmac_test --size-bytes 1100000000
+```
+
+Результат для файла 1 100 000 000 байт (> 1 ГиБ) под PyPy 3.11 (ключ 32 байта, чтение кусками):
+
+- наш HMAC-SHA256: `68a57f336303b396709288b8c31a7f689b4af127e670b61c7d6afcca8ff588cc`;
+- `hmac`/`hashlib`: `68a57f336303b396709288b8c31a7f689b4af127e670b61c7d6afcca8ff588cc`;
+- **match=True**, время 37.99 с (28.954 МБ/с), генерация файла 2.52 с.
+
+Память остаётся постоянной: вход читается кусками по 64 КБ, `HMAC.update()` обновляет состояние SHA-256 инкрементально.
+
+### AES-CMAC (TEST-8, бонус Could)
+
+Не реализован — тесты CMAC не добавлены.
+
+> Итог по тестам спринта 5: **131 тест, OK (skipped=1)** — пропущен только `sha3sum` из спринта 4.

@@ -383,7 +383,7 @@ fc.exe /b plain.txt decrypted_ecb.txt
 python -m unittest discover -s sprint_5/tests -t . -v
 ```
 
-Набор включает **112 тестов** (1 может пропускаться, если в системе нет `sha3sum`). Они покрывают:
+Набор включает **131 тест** (1 может пропускаться, если в системе нет `sha3sum`). Они покрывают:
 
 - дополнение PKCS#7 и режим ECB (включая эталонный вектор FIPS-197);
 - режимы CBC, CFB-128, OFB, CTR: round-trip, отсутствие padding у потоковых режимов, неполный последний блок;
@@ -397,16 +397,19 @@ python -m unittest discover -s sprint_5/tests -t . -v
 - совместимость с OpenSSL в обе стороны (пропускается, если OpenSSL не найден);
 - хеширование: векторы NIST для SHA-256 и SHA3-256, пустой вход, 1 млн `a`, padding и границы блоков, потоковую обработку, лавинный эффект;
 - `dgst`: формат `HASH  PATH`, `--output`, stdin `-`, ошибки файлов, запрет аргументов шифрования, неизвестный алгоритм;
-- совместимость хешей с `sha256sum`, `sha3sum` (если есть), OpenSSL и `hashlib`.
+- совместимость хешей с `sha256sum`, `sha3sum` (если есть), OpenSSL и `hashlib`;
+- HMAC: векторы RFC 4231 (1–4, 6–7), ключи 0…131 байт, пустое сообщение, конструкция ipad/opad, потоковый `update`;
+- CLI HMAC: `--hmac`, `--key`, `--verify` (успех, гибкий формат файла, подмена файла, неверный ключ), `--output`, stdin, ошибки аргументов.
 
 ### Хеширование: большой файл и производительность
 
 ```powershell
 python -m sprint_5.scripts.large_file_test --size-bytes 1100000000
+python -m sprint_5.scripts.large_file_hmac_test --size-bytes 1100000000
 python -m sprint_5.scripts.benchmark_hash
 ```
 
-Первый скрипт создаёт файл > 1 ГБ и сверяет SHA-256/SHA3-256 с `hashlib`; второй замеряет скорость относительно `hashlib`. Результаты — в [`TESTING.md`](TESTING.md).
+`large_file_test` создаёт файл > 1 ГБ и сверяет SHA-256/SHA3-256 с `hashlib`; `large_file_hmac_test` делает то же для HMAC-SHA256; `benchmark_hash` замеряет скорость относительно `hashlib`. Результаты — в [`TESTING.md`](TESTING.md).
 
 ### NIST SP 800-22 (TEST-3)
 
@@ -430,6 +433,7 @@ cryptocore/
 ├── scripts/
 │   ├── run_nist_sts.py   # NIST SP 800-22 на Python (nistrng)
 │   ├── large_file_test.py
+│   ├── large_file_hmac_test.py
 │   └── benchmark_hash.py
 ├── src/
 │   ├── __init__.py
@@ -464,7 +468,9 @@ cryptocore/
 │   ├── test_sha256.py
 │   ├── test_sha3_256.py
 │   ├── test_dgst_cli.py
-│   └── test_hash_avalanche.py
+│   ├── test_hash_avalanche.py
+│   ├── test_hmac_vectors.py
+│   └── test_hmac_cli.py
 ├── TESTING.md            # процедура и результаты NIST STS
 ├── requirements.txt
 └── README.md
@@ -480,4 +486,4 @@ cryptocore/
 
 Спринт 4: подкоманда **`dgst`**, хеш-функции **SHA-256** и **SHA3-256** (с нуля, потоковые), чтение файлов/stdin частями, `--output`, тесты хеширования, проверка файла > 1 ГБ и производительности, NIST SP 800-22 — 15/15 PASS.
 
-Спринт 5: **HMAC-SHA256** с нуля (RFC 2104) в `src/mac/hmac.py`, `dgst --hmac --key`, проверка HMAC через `--verify`, вывод `HMAC_VALUE INPUT`, запись в `--output`, поддержка stdin; (AES-CMAC — бонус, не реализован).
+Спринт 5: **HMAC-SHA256** с нуля (RFC 2104) в `src/mac/hmac.py`, `dgst --hmac --key`, проверка HMAC через `--verify`, вывод `HMAC_VALUE INPUT`, запись в `--output`, поддержка stdin; тесты HMAC (131 тест, включая RFC 4231 и проверку подмены), файл 1,1 ГБ под PyPy — match=True; (AES-CMAC — бонус, не реализован).
