@@ -13,7 +13,15 @@ from src.aead import (
     unpack_gcm_container,
     write_gcm_file,
 )
-from src.cli_parser import CliError, Config, DgstConfig, parse_args, parse_dgst_args
+from src.cli_parser import (
+    CliError,
+    Config,
+    DeriveConfig,
+    DgstConfig,
+    parse_args,
+    parse_derive_args,
+    parse_dgst_args,
+)
 from src.csprng import generate_random_bytes
 from src.file_io import (
     FileIOError,
@@ -24,6 +32,7 @@ from src.file_io import (
 )
 from src.hash import create_hash, format_digest_line
 from src.iv import generate_iv, prepend_iv, split_iv
+from src.kdf import pbkdf2_hmac_sha256
 from src.mac import HMAC, format_hmac_line
 from src.models.cbc import cbc_decrypt, cbc_encrypt
 from src.models.cfb import cfb_decrypt, cfb_encrypt
@@ -49,6 +58,7 @@ _DECRYPT = {
 }
 
 _HASH_CHUNK_SIZE = 8192
+_DERIVE_SALT_SIZE = 16
 
 
 def _run_ecb(config: Config, data: bytes) -> bytes:
@@ -173,9 +183,36 @@ def run_dgst(config: DgstConfig) -> int:
     return 0
 
 
+def run_derive(config: DeriveConfig) -> int:
+    salt = (
+        config.salt
+        if config.salt is not None
+        else generate_random_bytes(_DERIVE_SALT_SIZE)
+    )
+    key = pbkdf2_hmac_sha256(
+        config.password, salt, config.iterations, config.length
+    )
+    if config.output_path is not None:
+        write_file_atomic(config.output_path, key)
+    print(f"{key.hex()}  {salt.hex()}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     if argv is None:
         argv = sys.argv[1:]
+
+    if argv and argv[0] == "derive":
+        try:
+            derive_config = parse_derive_args(argv[1:])
+        except CliError as exc:
+            print(f"cryptocore: error: {exc}", file=sys.stderr)
+            return 2
+        try:
+            return run_derive(derive_config)
+        except (FileIOError, CryptoError, ValueError) as exc:
+            print(f"cryptocore: error: {exc}", file=sys.stderr)
+            return 1
 
     if argv and argv[0] == "dgst":
         try:

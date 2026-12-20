@@ -8,6 +8,10 @@ from .hash import SUPPORTED_ALGORITHMS as SUPPORTED_HASH_ALGORITHMS
 
 SUPPORTED_ALGORITHMS = ("aes",)
 SUPPORTED_MODES = ("ecb", "cbc", "cfb", "ofb", "ctr", "gcm")
+SUPPORTED_KDF_ALGORITHMS = ("pbkdf2",)
+DEFAULT_KDF_ITERATIONS = 100000
+DEFAULT_KDF_LENGTH = 32
+DEFAULT_SALT_BYTES = 16
 
 AES128_KEY_BYTES = 16
 AES128_KEY_HEX_CHARS = AES128_KEY_BYTES * 2  # 32
@@ -15,6 +19,7 @@ IV_BYTES = 16
 IV_HEX_CHARS = IV_BYTES * 2  # 32
 GCM_NONCE_BYTES = 12
 GCM_NONCE_HEX_CHARS = GCM_NONCE_BYTES * 2  # 24
+_HEX_DIGITS = "0123456789abcdefABCDEF"
 
 
 class CliError(Exception):
@@ -55,6 +60,16 @@ class DgstConfig:
         return self.input_name == "-"
 
 
+@dataclass(frozen=True)
+class DeriveConfig:
+    algorithm: str
+    password: str
+    salt: bytes | None
+    iterations: int
+    length: int
+    output_path: Path | None = None
+
+
 class _ArgumentParser(argparse.ArgumentParser):
 
 
@@ -66,8 +81,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser = _ArgumentParser(
         prog="cryptocore",
-        description="CryptoCore: AES-128 file encryption (ECB, CBC, CFB, OFB, CTR, GCM) "
-                    "and message digests (subcommand 'dgst').",
+        description="CryptoCore: AES-128 file encryption (ECB, CBC, CFB, OFB, CTR, GCM), "
+                    "message digests (subcommand 'dgst') and key derivation "
+                    "(subcommand 'derive').",
     )
     parser.add_argument(
         "--algorithm",
@@ -386,4 +402,84 @@ def parse_dgst_args(argv: list[str] | None = None) -> DgstConfig:
         hmac=hmac_mode,
         key=key,
         verify_path=verify_path,
+    )
+
+
+def build_derive_parser() -> argparse.ArgumentParser:
+    parser = _ArgumentParser(
+        prog="cryptocore derive",
+        description="Derive a key from a password using PBKDF2-HMAC-SHA256.",
+    )
+    parser.add_argument(
+        "--password",
+        required=True,
+        metavar="PASSWORD",
+        help="password string",
+    )
+    parser.add_argument(
+        "--salt",
+        metavar="HEX",
+        help="salt as a hexadecimal string (default: random 16-byte salt)",
+    )
+    parser.add_argument(
+        "--iterations",
+        type=int,
+        default=DEFAULT_KDF_ITERATIONS,
+        metavar="COUNT",
+        help=f"PBKDF2 iteration count (default: {DEFAULT_KDF_ITERATIONS})",
+    )
+    parser.add_argument(
+        "--length",
+        type=int,
+        default=DEFAULT_KDF_LENGTH,
+        metavar="LENGTH",
+        help=f"derived key length in bytes (default: {DEFAULT_KDF_LENGTH})",
+    )
+    parser.add_argument(
+        "--algorithm",
+        default="pbkdf2",
+        metavar="ALGORITHM",
+        help="KDF algorithm; supported: pbkdf2 (default: pbkdf2)",
+    )
+    parser.add_argument(
+        "--output",
+        dest="output_file",
+        metavar="FILE",
+        help="write the raw derived key bytes to FILE",
+    )
+    return parser
+
+
+def _parse_salt(value: str) -> bytes:
+    if len(value) % 2 != 0:
+        raise CliError("--salt must contain an even number of hex characters")
+    if any(ch not in _HEX_DIGITS for ch in value):
+        raise CliError("--salt must be a hexadecimal string (0-9, a-f)")
+    return bytes.fromhex(value)
+
+
+def parse_derive_args(argv: list[str] | None = None) -> DeriveConfig:
+    args = build_derive_parser().parse_args(argv)
+
+    algorithm = _validate_choice(
+        args.algorithm, SUPPORTED_KDF_ALGORITHMS, "algorithm"
+    )
+    if args.iterations < 1:
+        raise CliError("--iterations must be at least 1")
+    if args.length < 1:
+        raise CliError("--length must be at least 1")
+    blocks_needed = (args.length + 31) // 32
+    if blocks_needed > 0xFFFFFFFF:
+        raise CliError("--length is too large")
+
+    salt = _parse_salt(args.salt) if args.salt is not None else None
+    output_path = Path(args.output_file) if args.output_file else None
+
+    return DeriveConfig(
+        algorithm=algorithm,
+        password=args.password,
+        salt=salt,
+        iterations=args.iterations,
+        length=args.length,
+        output_path=output_path,
     )
