@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator
 from hmac import compare_digest
 
 from Crypto.Cipher import AES
@@ -86,16 +87,48 @@ class GCM:
     def _mult_gf(x: int, y: int) -> int:
         return _gf_mul(x, y)
 
-    def _ghash(self, aad: bytes, ciphertext: bytes) -> int:
+    @staticmethod
+    def _aad_chunks(aad: bytes | Iterable[bytes]) -> Iterator[bytes]:
+        if isinstance(aad, (bytes, bytearray, memoryview)):
+            data = bytes(aad)
+            if data:
+                yield data
+            return
+        try:
+            chunks = iter(aad)
+        except TypeError:
+            raise TypeError(
+                "aad must be bytes-like or an iterable of bytes-like chunks"
+            ) from None
+        for chunk in chunks:
+            if not isinstance(chunk, (bytes, bytearray, memoryview)):
+                raise TypeError("aad chunks must be bytes-like")
+            data = bytes(chunk)
+            if data:
+                yield data
+
+    def _ghash(self, aad: bytes | Iterable[bytes], ciphertext: bytes) -> int:
         y = 0
-        for data in (aad, ciphertext):
-            for offset in range(0, len(data), BLOCK_SIZE):
+        pending = b""
+        aad_len = 0
+        for chunk in self._aad_chunks(aad):
+            aad_len += len(chunk)
+            data = pending + chunk
+            full = len(data) - (len(data) % BLOCK_SIZE)
+            for offset in range(0, full, BLOCK_SIZE):
                 block = data[offset:offset + BLOCK_SIZE]
-                if len(block) < BLOCK_SIZE:
-                    block = block + b"\x00" * (BLOCK_SIZE - len(block))
                 y = self._mul_h(y ^ int.from_bytes(block, "big"))
+            pending = data[full:]
+        if pending:
+            block = pending + b"\x00" * (BLOCK_SIZE - len(pending))
+            y = self._mul_h(y ^ int.from_bytes(block, "big"))
+        for offset in range(0, len(ciphertext), BLOCK_SIZE):
+            block = ciphertext[offset:offset + BLOCK_SIZE]
+            if len(block) < BLOCK_SIZE:
+                block = block + b"\x00" * (BLOCK_SIZE - len(block))
+            y = self._mul_h(y ^ int.from_bytes(block, "big"))
         length_block = (
-            ((len(aad) * 8) & 0xFFFFFFFFFFFFFFFF).to_bytes(8, "big")
+            ((aad_len * 8) & 0xFFFFFFFFFFFFFFFF).to_bytes(8, "big")
             + ((len(ciphertext) * 8) & 0xFFFFFFFFFFFFFFFF).to_bytes(8, "big")
         )
         return self._mul_h(y ^ int.from_bytes(length_block, "big"))
@@ -123,30 +156,30 @@ class GCM:
             counter = _inc32(counter)
         return bytes(out)
 
-    def _tag(self, j0: bytes, aad: bytes, ciphertext: bytes) -> bytes:
+    def _tag(
+        self, j0: bytes, aad: bytes | Iterable[bytes], ciphertext: bytes
+    ) -> bytes:
         s = self._ghash(aad, ciphertext).to_bytes(BLOCK_SIZE, "big")
         e = self._aes.encrypt(j0)
         return xor_bytes(s, e)
 
-    def encrypt(self, plaintext: bytes, aad: bytes = b"") -> bytes:
+    def encrypt(
+        self, plaintext: bytes, aad: bytes | Iterable[bytes] = b""
+    ) -> bytes:
         if not isinstance(plaintext, (bytes, bytearray, memoryview)):
             raise TypeError("plaintext must be bytes-like")
-        if not isinstance(aad, (bytes, bytearray, memoryview)):
-            raise TypeError("aad must be bytes-like")
         plaintext = bytes(plaintext)
-        aad = bytes(aad)
+        if self._explicit_nonce is None:
+            self.nonce = generate_random_bytes(self.nonce_size)
         j0 = self._j0(self.nonce)
         ciphertext = self._gctr(_inc32(j0), plaintext)
         tag = self._tag(j0, aad, ciphertext)
         return self.nonce + ciphertext + tag
 
-    def decrypt(self, data: bytes, aad: bytes = b"") -> bytes:
+    def decrypt(self, data: bytes, aad: bytes | Iterable[bytes] = b"") -> bytes:
         if not isinstance(data, (bytes, bytearray, memoryview)):
             raise TypeError("data must be bytes-like")
-        if not isinstance(aad, (bytes, bytearray, memoryview)):
-            raise TypeError("aad must be bytes-like")
         data = bytes(data)
-        aad = bytes(aad)
 
         if self._explicit_nonce is not None:
             nonce = self._explicit_nonce
