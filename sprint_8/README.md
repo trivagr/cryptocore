@@ -681,7 +681,7 @@ fc.exe /b plain.txt decrypted_ecb.txt
 python sprint_8/tests/run_tests.py -v
 ```
 
-Также тесты организованы в `tests/unit`, `tests/integration` и `tests/vectors`; каждую группу можно запускать отдельно через `python -m unittest discover -s sprint_8/tests/<group> -t . -v`. Набор включает **281 тест** (2 могут пропускаться: `sha3sum`, если утилита не установлена, и OpenSSL GCM, если `openssl enc` не поддерживает AEAD). Они покрывают:
+Также тесты организованы в `tests/unit`, `tests/integration` и `tests/vectors`; каждую группу можно запускать отдельно через `python -m unittest discover -s sprint_8/tests/<group> -t . -v`. Набор включает **332 теста** (2 могут пропускаться: `sha3sum`, если утилита не установлена, и OpenSSL GCM, если `openssl enc` не поддерживает AEAD). Они покрывают:
 
 - дополнение PKCS#7 и режим ECB (включая эталонный вектор FIPS-197);
 - режимы CBC, CFB-128, OFB, CTR: round-trip, отсутствие padding у потоковых режимов, неполный последний блок;
@@ -705,7 +705,21 @@ python sprint_8/tests/run_tests.py -v
 - **OpenSSL KDF (TEST-4):** совпадение с `openssl kdf ... PBKDF2` (с `digest:SHA256`, `hexpass`/`hexsalt`, разными длинами/итерациями) и CLI `derive` против OpenSSL;
 - **иерархия ключей (TEST-5, TEST-6):** детерминизм `derive_key`, совпадение с ручной формулой HMAC, разделение контекстов, разные master key, длины 0…256;
 - **случайный salt (TEST-7):** 16 байт, 1000 уникальных генераций и 1000 запусков `derive` с `salt=None`, распределение байт;
-- **CLI `derive` и IO:** аргументы и коды ошибок, формат `KEY_HEX  SALT_HEX`, случайный salt, `--output` (ровно сырые байты ключа без salt), пароль из аргумента/файла/переменной окружения, затирание пароля в памяти (в том числе при ошибке).
+- **CLI `derive` и IO:** аргументы и коды ошибок, формат `KEY_HEX  SALT_HEX`, случайный salt, `--output` (ровно сырые байты ключа без salt), пароль из аргумента/файла/переменной окружения, затирание пароля в памяти (в том числе при ошибке);
+- **NIST SP 800-38A (AES-128):** известные ответы для ECB, CBC, CFB-128, OFB, CTR (`tests/vectors/test_aes_nist_vectors.py`), включая частичный последний блок;
+- **модульные тесты всех публичных API:** `test_api_helpers.py` (hash/mac/format, `file_io` и все ветки ошибок, `iter_file_chunks`, общие помощники, GCM-валидация, `parse_dgst_args`, `parse_derive_args`), `test_main.py` (выполнение `main`/`run`/`run_dgst`/`run_derive` в одном процессе), `test_negative_cases.py` (неверные ключи/IV/nonce, сбои аутентификации GCM/ETM, ошибки ФС);
+- **сквозной CLI (`test_cli_e2e.py`):** все режимы шифрования, хеши, HMAC, `derive`, негативные сценарии;
+- **покрытие кода:** 100% строк и ветвей `src/` (1206 statements, 368 branches) через `coverage.py`.
+
+### Покрытие кода (TEST-1)
+
+```powershell
+pip install coverage
+python -m coverage run --branch --source=sprint_8/src sprint_8/tests/run_tests.py -q
+python -m coverage report -m
+```
+
+Результат: **100%** по строкам и ветвям для всех модулей `src/` (см. [`TESTING.md`](TESTING.md)).
 
 ### Большой AAD для GCM
 
@@ -715,6 +729,14 @@ python -m sprint_8.scripts.large_aad_test --size-mb 64 --chunk-kb 64 --verify-de
 ```
 
 `large_aad_test` генерирует AAD чанками (не храня его целиком в памяти), шифрует GCM и сверяет шифртекст и тег с потоковой реализацией `pycryptodome`; с `--verify-decrypt` дополнительно проверяет расшифрование. Результаты — в [`TESTING.md`](TESTING.md).
+
+### AES: производительность (TEST-5)
+
+```powershell
+python -m sprint_8.scripts.benchmark_aes --size-kb 32
+```
+
+`benchmark_aes` замеряет пропускную способность AES-128 (шифрование/расшифрование) для ECB, CBC, CFB, OFB, CTR и GCM на случайном ключе/IV и проверяет round-trip. Пример результата (CPython 3.14, 32 КиБ): ECB ≈ 4.5/3.6 МиБ/с, CBC/CFB/OFB/CTR ≈ 2.3–2.7 МиБ/с, GCM ≈ 1.5/1.6 МиБ/с.
 
 ### KDF: производительность (TEST-8)
 
@@ -769,6 +791,7 @@ cryptocore/
 │   ├── large_file_hmac_test.py
 │   ├── large_aad_test.py  # потоковый большой AAD для GCM
 │   ├── benchmark_kdf.py   # замеры PBKDF2 (10k/100k/1M итераций)
+│   ├── benchmark_aes.py   # пропускная способность AES-режимов
 │   └── benchmark_hash.py
 ├── src/
 │   ├── __init__.py
@@ -805,6 +828,7 @@ cryptocore/
 │   ├── __init__.py
 │   ├── run_tests.py      # единый запускатель тестов
 │   ├── unit/
+│   │   ├── test_api_helpers.py
 │   │   ├── test_cli_parser.py
 │   │   ├── test_csprng.py
 │   │   ├── test_derive_key.py
@@ -817,8 +841,11 @@ cryptocore/
 │   │   ├── test_hash_avalanche.py
 │   │   ├── test_iv.py
 │   │   ├── test_kdf_salt.py
-│   │   └── test_modes.py
+│   │   ├── test_main.py
+│   │   ├── test_modes.py
+│   │   └── test_negative_cases.py
 │   ├── integration/
+│   │   ├── test_cli_e2e.py
 │   │   ├── test_derive_cli.py
 │   │   ├── test_derive_io.py
 │   │   ├── test_dgst_cli.py
@@ -829,6 +856,7 @@ cryptocore/
 │   │   ├── test_kdf_compat.py
 │   │   └── test_openssl_compat.py
 │   └── vectors/
+│       ├── test_aes_nist_vectors.py
 │       ├── test_gcm_vectors.py
 │       ├── test_hmac_vectors.py
 │       ├── test_pbkdf2_vectors.py
@@ -856,3 +884,5 @@ cryptocore/
 Спринт 7: **KDF** — **PBKDF2-HMAC-SHA256** с нуля (RFC 2898, `src/kdf/pbkdf2.py`, на основе HMAC-SHA256 из спринта 5) и иерархия ключей `derive_key(master_key, context, length)` (`src/kdf/hkdf.py`); подкоманда `derive` (`--password`/`--password-file`/`--password-env`, `--salt`, `--iterations`, `--length`, `--algorithm`, `--output`), вывод `KEY_HEX  SALT_HEX`, случайный 16-байтный salt, сырой ключ в `--output`, затирание пароля в памяти; 281 тест OK (2 пропуска: `sha3sum` и OpenSSL GCM), совместимость с `hashlib` и `openssl kdf` (SHA-256), PyPy 1M итераций ≈ 7.2 с.
 
 Спринт 8 (пункт 1): структура документации `docs/` (`API.md`, `USERGUIDE.md`, `DEVELOPMENT.md`, `examples/`), тесты организованы в `tests/unit`, `tests/integration`, `tests/vectors` с единым запускателем `tests/run_tests.py`, во все исходные файлы добавлены согласованные docstring-и; 281 тест OK (2 пропуска: `sha3sum` и OpenSSL GCM).
+
+Спринт 8 (пункт 2): полный набор тестов — 332 теста OK (2 пропуска), покрытие `src/` 100% по строкам и ветвям (1206 statements, 368 branches); добавлены NIST SP 800-38A векторы AES-128 (ECB/CBC/CFB/OFB/CTR), модульные тесты всех публичных API и `main`, негативные тесты, сквозной CLI e2e, бенчмарк `scripts/benchmark_aes.py`; запуск одной командой `python sprint_8/tests/run_tests.py`.

@@ -8,7 +8,7 @@ python sprint_8/tests/run_tests.py -v
 
 Тесты организованы в каталоги `sprint_8/tests/unit`, `sprint_8/tests/integration` и `sprint_8/tests/vectors`; запускатель `run_tests.py` собирает их все одной командой.
 
-На момент спринта 7: **281 тест, все проходят** (2 пропущены: `sha3sum` не установлен; `openssl enc` в OpenSSL 3.5 не поддерживает AEAD/GCM).
+На момент спринта 8: **332 теста, все проходят** (2 пропущены: `sha3sum` не установлен; `openssl enc` в OpenSSL 3.5 не поддерживает AEAD/GCM). Покрытие `src/`: **100%** строк и ветвей (`coverage.py`).
 
 | Файл | Что проверяет |
 |---|---|
@@ -30,6 +30,13 @@ python sprint_8/tests/run_tests.py -v
 | `tests/test_kdf_salt.py` | Случайный salt: 16 байт, 1000 уникальных генераций и 1000 запусков `run_derive`, размеры и ошибки (TEST-7) |
 | `tests/test_kdf_compat.py` | Совместимость PBKDF2 с `openssl kdf ... PBKDF2` (SHA-256, `hexpass`/`hexsalt`, разные длины/итерации) и CLI `derive` против OpenSSL (TEST-4) |
 | `tests/test_derive_cli.py`, `test_derive_io.py` | CLI `derive`: аргументы, формат `KEY_HEX  SALT_HEX`, `--output` (сырые байты), пароль из аргумента/файла/env, затирание пароля, ошибки (коды 1/2) |
+| `tests/vectors/test_aes_nist_vectors.py` | NIST SP 800-38A AES-128: ECB, CBC, CFB-128, OFB, CTR (4 блока, частичный последний блок), сверка размещения padding-блока CBC |
+| `tests/unit/test_api_helpers.py` | вспомогательные API: `create_hash`, `format_digest_line`, `format_hmac_line`, `SHA256.process_block`, `file_io` (все ветки ошибок, `iter_file_chunks`, атомарная запись), `check_key`/`check_iv`/PKCS#7/`xor_bytes`, граничные ветки PBKDF2, валидация GCM, `parse_dgst_args`/`parse_derive_args` |
+| `tests/unit/test_main.py` | выполнение `main`/`run`/`run_dgst`/`run_derive` в одном процессе: все режимы, явные IV/nonce, генерация ключа, предупреждения, коды ошибок, dgst stdin/file/HMAC verify, derive, ошибки CSPRNG |
+| `tests/unit/test_negative_cases.py` | негативные сценарии: неверные длины ключей/IV/nonce, неверные типы, ошибки KDF, подмена GCM/ETM, неверный AAD, ошибки прав доступа и файловой системы |
+| `tests/integration/test_cli_e2e.py` | сквозной CLI: все 6 режимов, SHA-256/SHA3-256, HMAC генерация/проверка, `derive`, неверный AAD/подмена, коды ошибок |
+
+> Файлы в таблице выше находятся в `tests/unit`, `tests/integration` или `tests/vectors` согласно организации тестов спринта 8.
 
 ## NIST SP 800-22 (TEST-3)
 
@@ -287,3 +294,70 @@ python -m sprint_8.scripts.benchmark_kdf --iterations 10000 100000 1000000
 - `hashlib.pbkdf2_hmac` использует C-реализацию OpenSSL и ожидаемо быстрее чистой Python-реализации; значения времени зависят от загрузки CPU.
 
 > Итог по тестам спринта 7: **281 тест, OK (skipped=2)** — пропущены `sha3sum` (нет утилиты) и OpenSSL GCM (`openssl enc` не поддерживает AEAD).
+
+## Спринт 8: полный набор тестов (TEST-1…TEST-8)
+
+### Покрытие модульными тестами (TEST-1)
+
+```powershell
+pip install coverage
+python -m coverage run --branch --source=sprint_8/src sprint_8/tests/run_tests.py -q
+python -m coverage report -m
+```
+
+Результат последнего запуска: **100%** по строкам и ветвям для всех 23 модулей `src/` (1206 statements, 0 miss, 368 branches, 0 partial). Публичные функции/классы покрыты модульными тестами в `tests/unit` (добавлены `test_api_helpers.py`, `test_main.py`, `test_negative_cases.py`), KAT — в `tests/vectors`, CLI/совместимость — в `tests/integration`.
+
+### Известные ответы (TEST-2)
+
+- **AES (NIST SP 800-38A):** `tests/vectors/test_aes_nist_vectors.py` — AES-128 ECB, CBC, CFB-128, OFB, CTR на ключе `2b7e151628aed2a6abf7158809cf4f3c`, 4 блока открытого текста; проверены шифрование и расшифрование, CBC с обязательным PKCS#7 (сравнение первых 64 байт с NIST и проверка padding-блока), потоковые режимы на неполном последнем блоке. Дополнительно — FIPS-197 в `tests/unit/test_ecb.py`.
+- **GCM (NIST SP 800-38D):** `tests/vectors/test_gcm_vectors.py` — случаи 1–5 (включая 64-битный nonce и AAD).
+- **SHA-256 / SHA3-256:** `tests/vectors/test_sha256.py`, `test_sha3_256.py` — векторы FIPS 180-4 / FIPS 202, пустой вход, 1 млн `a`.
+- **HMAC:** `tests/vectors/test_hmac_vectors.py` — RFC 4231 (случаи 1–4, 6–7).
+- **PBKDF2:** `tests/vectors/test_pbkdf2_vectors.py` — известные ответы PBKDF2-HMAC-SHA256 (входы RFC 6070 для SHA-256, вектор RFC 7914, `pass\0word`); примечание про SHA-1-векторы RFC 6070 сохранено в разделе KDF.
+
+### Интеграционные и негативные тесты (TEST-3, TEST-4)
+
+- `tests/integration/test_cli_e2e.py` — сквозной CLI: все 6 режимов шифрования (ECB/CBC/CFB/OFB/CTR/GCM), хеши SHA-256/SHA3-256, генерация и проверка HMAC, `derive`, неверный AAD/подмена, коды ошибок.
+- `tests/unit/test_negative_cases.py`, `tests/unit/test_api_helpers.py`, `tests/unit/test_file_io.py`, `tests/unit/test_gcm_security.py`, `tests/unit/test_etm.py` — неверные длины ключей/IV/nonce, ошибки типов, сбои аутентификации GCM/ETM, неверные HMAC-ключи, отсутствующие файлы, ошибки прав доступа (через mock `PermissionError`), ошибки `os.replace`/`mkstemp`/`open`.
+- Негативные сценарии покрывают все основные классы ошибок из TEST-4; все проходят.
+
+### Тесты производительности (TEST-5, Should)
+
+- **AES:** `python -m sprint_8.scripts.benchmark_aes --size-kb 32` — пропускная способность шифрования/расшифрования (CPython 3.14, 32 КиБ, случайный ключ/IV):
+
+| Режим | Шифрование, с | Расшифрование, с | Шифрование, МиБ/с | Расшифрование, МиБ/с | Round-trip |
+|---|---:|---:|---:|---:|---|
+| `ecb` | 0.0070 | 0.0086 | 4.490 | 3.628 | True |
+| `cbc` | 0.0136 | 0.0133 | 2.303 | 2.355 | True |
+| `cfb` | 0.0137 | 0.0119 | 2.286 | 2.632 | True |
+| `ofb` | 0.0121 | 0.0137 | 2.575 | 2.281 | True |
+| `ctr` | 0.0135 | 0.0115 | 2.308 | 2.719 | True |
+| `gcm` | 0.0205 | 0.0199 | 1.528 | 1.571 | True |
+
+- **Хеши:** `python -m sprint_8.scripts.benchmark_hash` — результаты в разделе «Хеширование и `dgst` (спринт 4)» выше.
+- **KDF:** `python -m sprint_8.scripts.benchmark_kdf --iterations 10000 100000 1000000` — результаты в разделе «KDF (спринт 7)» выше (PyPy 1M ≈ 7.2 с, match=True).
+
+### Совместимость с внешними инструментами (TEST-6)
+
+- **OpenSSL для всех классических режимов:** `tests/integration/test_openssl_compat.py` — ECB, CBC, CFB, OFB, CTR в обе стороны (наш инструмент → OpenSSL и OpenSSL → наш инструмент), длины 16 и 37 байт; OpenSSL найден (Git for Windows, OpenSSL 3.5.5).
+- **GCM:** `openssl enc` в OpenSSL 3.5.5 не поддерживает AEAD (`AEAD ciphers not supported`), поэтому совместимость GCM проверена с независимой реализацией `pycryptodome AES.MODE_GCM` (`tests/integration/test_gcm_compat.py`); OpenSSL-тест GCM (Should) пропускается с указанной причиной.
+- **Системные утилиты:** `tests/integration/test_dgst_cli.py` — `sha256sum`, `sha3sum` (пропускается, утилита не установлена), OpenSSL `dgst` для SHA-256/SHA3-256; `tests/integration/test_kdf_compat.py` — `openssl kdf ... PBKDF2` (SHA-256 с `digest:SHA256`, `hexpass`/`hexsalt`, разные длины/итерации) и CLI `derive`.
+
+### Безопасность памяти (TEST-7, Should)
+
+- Большие файлы > 1 ГБ: скрипты `scripts/large_file_test.py` (SHA-256/SHA3-256, 1 100 000 000 байт), `scripts/large_file_hmac_test.py` (HMAC, 1 100 000 000 байт), `scripts/large_aad_test.py` (GCM AAD 512 МиБ потоково, match=True) — результаты в разделах спринтов 4, 5 и 6 выше.
+- Потоковая обработка: `test_gcm_large_aad.py` (2 МиБ AAD под `tracemalloc` — пик < 1 МиБ; 16 МиБ AAD match с `pycryptodome`), `test_api_helpers.py` (`iter_file_chunks` читает файл кусками).
+- Очистка чувствительных данных: `tests/integration/test_derive_io.py` и `tests/unit/test_main.py` проверяют затирание `bytearray` с паролем нулями после PBKDF2 (включая путь с исключением) и отсутствие пароля в stdout/stderr.
+
+### Автоматизация тестирования (TEST-8)
+
+Весь набор запускается одной командой из корня репозитория:
+
+```powershell
+python sprint_8/tests/run_tests.py
+python sprint_8/tests/run_tests.py -q
+```
+
+`run_tests.py` собирает тесты из `tests/unit`, `tests/integration`, `tests/vectors`, выводит результат unittest и возвращает код `0` при успехе / `1` при ошибке. Отдельные группы можно запускать через `python -m unittest discover -s sprint_8/tests/<group> -t .`.
+
+> Итог по тестам спринта 8: **332 теста, OK (skipped=2)** — пропущены `sha3sum` (нет утилиты) и OpenSSL GCM (`openssl enc` не поддерживает AEAD); покрытие `src/` — **100%** строк и ветвей.
