@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools==80.9.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -9,7 +9,7 @@ description = "AES-128 ECB file encryption CLI (educational project)"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    "pycryptodome>=3.20",
+    "pycryptodome==4.7.0",
 ]
 
 [project.scripts]

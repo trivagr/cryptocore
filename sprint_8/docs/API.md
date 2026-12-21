@@ -1580,10 +1580,11 @@ graph TD
 |---|---|
 | Версия проекта | `0.1.0` (`pyproject.toml`) |
 | Python | `>=3.10` (используются `from __future__ import annotations`, PEP 604-типы) |
-| Обязательная зависимость | `pycryptodome>=3.20` (примитив AES-ECB; режимы, padding, GHASH/GCM, SHA-256/SHA3-256, HMAC, PBKDF2 и иерархия ключей реализованы в проекте) |
+| Обязательная зависимость | `pycryptodome==4.7.0` (примитив AES-ECB; режимы, padding, GHASH/GCM, SHA-256/SHA3-256, HMAC, PBKDF2 и иерархия ключей реализованы в проекте) |
+| Build-backend | `setuptools==80.9.0` (`pyproject.toml`) |
 | Точка входа CLI | `cryptocore = main:main` (`pyproject.toml`) |
 | Пакеты | `src`, `src.models`, `src.hash`, `src.mac`, `src.aead`, `src.kdf` |
-| Инструменты тестирования | `coverage` 7.18.0 (dev, для замера покрытия), OpenSSL 3.5.x (тесты совместимости), `nistrng` 1.2.3 (NIST SP 800-22) |
+| Инструменты тестирования | `coverage==7.18.0` (dev, `requirements-dev.txt`), OpenSSL 3.5.5 (опционально, тесты совместимости), `nistrng==1.2.3`, `numpy==2.5.5`, `scipy==1.18.1` (опционально, `requirements-nist.txt`, Python 3.12+) |
 
 **Замечания по совместимости:**
 

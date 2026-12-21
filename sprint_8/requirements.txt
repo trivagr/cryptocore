@@ -1,2 +1,2 @@
 # Примитив AES-128 (режим ECB и PKCS#7 реализованы в коде проекта)
-pycryptodome>=3.20
+pycryptodome==4.7.0

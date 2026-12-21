@@ -17,15 +17,21 @@ CryptoCore — Python-библиотека и CLI для учебного кур
 ```
 sprint_8/
 ├── main.py                 # CLI: шифрование, dgst, derive
-├── pyproject.toml          # пакет и точка входа cryptocore
+├── pyproject.toml          # пакет, версии зависимостей и точка входа cryptocore
 ├── README.md
 ├── TESTING.md
+├── CHANGELOG.md            # история изменений по спринтам
+├── CONTRIBUTING.md         # правила для участников
+├── SECURITY.md             # политика безопасности и результаты аудита
+├── requirements.txt        # runtime-зависимости (зафиксированные версии)
+├── requirements-dev.txt    # dev/тестовые зависимости (coverage)
+├── requirements-nist.txt   # опциональные зависимости NIST STS (nistrng/numpy/scipy)
 ├── docs/
 │   ├── API.md              # справочник API
 │   ├── USERGUIDE.md        # руководство пользователя
 │   ├── DEVELOPMENT.md      # этот документ
 │   └── examples/           # примеры использования библиотеки
-├── scripts/                # бенчмарки и проверки больших данных/NIST STS
+├── scripts/                # бенчмарки, security_audit.py, проверки больших данных/NIST STS
 ├── src/
 │   ├── cli_parser.py       # разбор аргументов CLI
 │   ├── csprng.py           # генерация случайных байтов
@@ -46,15 +52,34 @@ sprint_8/
 ## Требования и установка для разработки
 
 - Python 3.10+;
-- `pycryptodome>=3.20` (зафиксировано в `requirements.txt`/`pyproject.toml`);
-- OpenSSL — для тестов совместимости;
-- `nistrng` — для статистических тестов NIST SP 800-22.
+- OpenSSL — опционально для тестов совместимости (не требуется для работы библиотеки).
+
+### Внешние зависимости и версии (QA-3)
+
+| Компонент | Версия | Назначение | Файл фиксации |
+|---|---|---|---|
+| `pycryptodome` | `4.7.0` | runtime-примитив AES-ECB | `requirements.txt`, `pyproject.toml` |
+| `setuptools` | `80.9.0` | build-backend упаковки | `pyproject.toml` (`build-system.requires`) |
+| `coverage` | `7.18.0` | dev-инструмент замера покрытия | `requirements-dev.txt` |
+| `nistrng` | `1.2.3` | опционально: NIST SP 800-22 | `requirements-nist.txt` |
+| `numpy` | `2.5.5` | транзитивная зависимость `nistrng` (Python 3.12+) | `requirements-nist.txt` |
+| `scipy` | `1.18.1` | транзитивная зависимость `nistrng` (Python 3.12+) | `requirements-nist.txt` |
+
+Все версии зафиксированы через `==`; при обновлении зависимостей проверяйте безопасность (например, `pip-audit`), запускайте полный набор тестов и `scripts/security_audit.py`, обновляйте `SECURITY.md` и `CHANGELOG.md`.
+
+Установка для разработки:
 
 ```powershell
 python -m venv .venv
 .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 pip install -e .
+```
+
+Для запуска статистических тестов NIST SP 800-22 (Python 3.12+):
+
+```powershell
+pip install -r requirements-nist.txt
 ```
 
 ## Запуск тестов
@@ -84,9 +109,16 @@ python -m unittest discover -s sprint_8/tests/vectors -t . -v
 
 | Каталог | Содержимое |
 |---|---|
-| `tests/unit/` | модульные тесты: режимы, GCM, ETM, KDF, CLIParser, CSPRNG, файловый ввод-вывод, иерархия ключей, salt |
+| `tests/unit/` | модульные тесты: режимы, GCM, ETM, KDF, CLI-парсеры, CSPRNG, файловый ввод-вывод, иерархия ключей, salt, `main`, API-помощники, негативные сценарии |
 | `tests/integration/` | сквозные CLI-тесты, совместимость с OpenSSL, `sha256sum`/`sha3sum`, pycryptodome, KDF CLI/IO |
-| `tests/vectors/` | тесты с известными ответами: NIST FIPS 180-4/202, RFC 4231, PBKDF2-SHA256, NIST SP 800-38D |
+| `tests/vectors/` | тесты с известными ответами: NIST SP 800-38A (AES), NIST FIPS 180-4/202, RFC 4231, PBKDF2-SHA256, NIST SP 800-38D (GCM) |
+
+Результаты: **332 теста OK (2 допустимых пропуска)**, покрытие `src/` — **100%** строк и ветвей. Замер покрытия:
+
+```powershell
+python -m coverage run --branch --source=sprint_8/src sprint_8/tests/run_tests.py -q
+python -m coverage report -m
+```
 
 ## Соглашения о коде
 
@@ -109,14 +141,16 @@ python -m unittest discover -s sprint_8/tests/vectors -t . -v
 
 ## Отладка и проверка качества
 
-- Проверка синтаксиса/типов: `python -m compileall sprint_8/src sprint_8/tests`.
-- Проверка docstring-ов: `python -m pydoc sprint_8.src.models.gcm`.
-- Бенчмарки: `python -m sprint_8.scripts.benchmark_hash`, `benchmark_kdf`, `large_aad_test`.
-- Внешние зависимости зафиксированы в `requirements.txt`; перед релизом проверять `pip freeze`.
+- Проверка синтаксиса: `python -m compileall sprint_8/src sprint_8/tests`.
+- Проверка docstring-ов: `python -m pydoc sprint_8.src.models.gcm` и `python sprint_8/scripts/security_audit.py`.
+- Автоматический аудит безопасности (QA-1, QA-2): `python sprint_8/scripts/security_audit.py` — проверяет отсутствие `random`/`eval`/`exec`/`pickle`/`subprocess` и длинных hex-секретов в `main.py`/`src/`, наличие `os.urandom`, `compare_digest`, `os.replace`, `wipe_bytes` и docstring-ов.
+- Бенчмарки: `python -m sprint_8.scripts.benchmark_aes`, `benchmark_hash`, `benchmark_kdf`, `large_aad_test`, `large_file_test`, `large_file_hmac_test`.
+- Внешние зависимости зафиксированы в `requirements.txt`, `requirements-dev.txt`, `requirements-nist.txt`, `pyproject.toml`; перед релизом проверять `pip freeze`/`pip-audit`.
+- Политика безопасности и известные ограничения — в [`SECURITY.md`](../SECURITY.md); правила для участников — в [`CONTRIBUTING.md`](../CONTRIBUTING.md); история изменений — в [`CHANGELOG.md`](../CHANGELOG.md).
 
 ## Процесс разработки
 
 1. Изменения выполнять в отдельной ветке/спринте.
-2. Запускать весь набор тестов одной командой `python sprint_8/tests/run_tests.py`.
-3. Обновлять документацию и `CHANGELOG.md` при значимых изменениях.
-4. Не коммитить секреты, `.venv`, временные файлы и артефакты сборки.
+2. Запускать весь набор тестов одной командой `python sprint_8/tests/run_tests.py` и аудит `python sprint_8/scripts/security_audit.py`.
+3. Обновлять документацию (`README.md`, `TESTING.md`, `docs/*`, `CHANGELOG.md`) при значимых изменениях.
+4. Не коммитить секреты, `.venv`, временные файлы, `.coverage` и артефакты сборки.

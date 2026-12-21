@@ -1,0 +1,4 @@
+-r requirements.txt
+nistrng==1.2.3
+numpy==2.5.5
+scipy==1.18.1

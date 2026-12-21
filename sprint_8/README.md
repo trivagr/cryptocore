@@ -28,13 +28,14 @@
 ## Требования
 
 - **Python 3.10** или новее;
-- **pycryptodome** — примитив AES (режимы и PKCS#7 реализованы в самом проекте);
+- **pycryptodome==4.7.0** — примитив AES (режимы и PKCS#7 реализованы в самом проекте); зафиксирован в `requirements.txt`/`pyproject.toml`;
 - **OpenSSL** — только для проверки совместимости (режимы шифрования, `openssl kdf`); не нужен для работы утилиты;
-- **nistrng** — только для запуска статистических тестов NIST SP 800-22 (не нужен для работы утилиты).
+- **nistrng==1.2.3** (`numpy==2.5.5`, `scipy==1.18.1`, Python 3.12+) — только для запуска статистических тестов NIST SP 800-22 (`requirements-nist.txt`); не нужен для работы утилиты;
+- **coverage==7.18.0** — dev-инструмент для замера покрытия тестов (`requirements-dev.txt`).
 
 ## Установка и сборка
 
-Компиляция не требуется: проект на Python. Установка в editable-режиме создаёт консольную команду `cryptocore`.
+Компиляция не требуется: проект на Python. Установка в editable-режиме создаёт консольную команду `cryptocore`. Все внешние зависимости зафиксированы на конкретных версиях: runtime — `requirements.txt`/`pyproject.toml`, dev/тесты — `requirements-dev.txt`, опциональные NIST STS — `requirements-nist.txt`.
 
 Windows (PowerShell):
 
@@ -714,7 +715,7 @@ python sprint_8/tests/run_tests.py -v
 ### Покрытие кода (TEST-1)
 
 ```powershell
-pip install coverage
+pip install -r requirements-dev.txt
 python -m coverage run --branch --source=sprint_8/src sprint_8/tests/run_tests.py -q
 python -m coverage report -m
 ```
@@ -763,18 +764,34 @@ python -m sprint_8.scripts.benchmark_hash
 Установка и запуск:
 
 ```powershell
-pip install nistrng
+pip install -r requirements-nist.txt
 python -m sprint_8.scripts.run_nist_sts --size-mb 1 --data-file nist_test_data.bin
 ```
 
 Скрипт генерирует 1 МиБ (8 388 608 бит) через `src.csprng.generate_random_bytes` и прогоняет все 15 тестов. Результат последнего запуска: **15/15 PASS** (p-value >= 0.01). Полная таблица p-value, описание процедуры и исправлений Python-реализации — в [`TESTING.md`](TESTING.md).
+
+## Качество и безопасность
+
+- **Документация:** [`docs/API.md`](docs/API.md) — полный справочник API (DOC-1…DOC-5); [`docs/USERGUIDE.md`](docs/USERGUIDE.md) — руководство пользователя (UG-1…UG-7); [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) — руководство разработчика; [`docs/examples/`](docs/examples/) — примеры.
+- **Тесты:** 332 теста (`python sprint_8/tests/run_tests.py`), покрытие `src/` — 100% строк и ветвей; подробности в [`TESTING.md`](TESTING.md).
+- **Аудит безопасности (QA-1, QA-2):** `python sprint_8/scripts/security_audit.py` — проверка отсутствия захардкоженных секретов/`random`/`eval`/`exec`/`pickle`/`subprocess`, наличия CSPRNG `os.urandom`, constant-time `compare_digest`, атомарной записи и затирания паролей; результаты и известные ограничения — в [`SECURITY.md`](SECURITY.md).
+- **Зависимости (QA-3):** зафиксированы точные версии: `pycryptodome==4.7.0`, build `setuptools==80.9.0`, dev `coverage==7.18.0`, опционально `nistrng==1.2.3` + `numpy==2.5.5` + `scipy==1.18.1`.
+- **История и участие:** [`CHANGELOG.md`](CHANGELOG.md) — изменения по спринтам; [`CONTRIBUTING.md`](CONTRIBUTING.md) — правила для участников; [`SECURITY.md`](SECURITY.md) — политика раскрытия уязвимостей.
+- **Учебный проект:** не проходил промышленный аудит и не предназначен для защиты критичных продакшен-данных без дополнительной проверки (см. `SECURITY.md`).
 
 ## Структура проекта
 
 ```
 cryptocore/
 ├── main.py               # точка входа: CLI -> файлы -> шифр / dgst / derive
-├── pyproject.toml        # пакет и консольная команда cryptocore
+├── pyproject.toml        # пакет, версии зависимостей и консольная команда cryptocore
+├── TESTING.md
+├── CHANGELOG.md          # история изменений по спринтам
+├── CONTRIBUTING.md       # правила для участников
+├── SECURITY.md           # политика безопасности и результаты аудита
+├── requirements.txt      # runtime-зависимости (pycryptodome==4.7.0)
+├── requirements-dev.txt  # dev/тестовые зависимости (coverage==7.18.0)
+├── requirements-nist.txt # опциональные зависимости NIST STS
 ├── docs/
 │   ├── API.md            # справочник API
 │   ├── USERGUIDE.md      # руководство пользователя
@@ -792,6 +809,7 @@ cryptocore/
 │   ├── large_aad_test.py  # потоковый большой AAD для GCM
 │   ├── benchmark_kdf.py   # замеры PBKDF2 (10k/100k/1M итераций)
 │   ├── benchmark_aes.py   # пропускная способность AES-режимов
+│   ├── security_audit.py  # статический аудит безопасности (QA-1, QA-2)
 │   └── benchmark_hash.py
 ├── src/
 │   ├── __init__.py
@@ -862,8 +880,6 @@ cryptocore/
 │       ├── test_pbkdf2_vectors.py
 │       ├── test_sha256.py
 │       └── test_sha3_256.py
-├── TESTING.md            # процедура и результаты тестов
-├── requirements.txt
 └── README.md
 ```
 
@@ -890,3 +906,5 @@ cryptocore/
 Спринт 8 (пункт 3): полная документация API в `docs/API.md` — все публичные модули, классы, функции и методы с сигнатурами, параметрами, возвращаемыми значениями, исключениями, примерами и замечаниями по безопасности; граф зависимостей модулей; сведения о версии и совместимости.
 
 Спринт 8 (пункт 4): полное руководство пользователя в `docs/USERGUIDE.md` — установка для Windows/Linux/macOS, справочник CLI, коды возврата, примеры для всех режимов шифрования/GCM AAD/хешей/HMAC/PBKDF2/иерархии ключей, устранение неполадок, лучшие практики безопасности, шпаргалка и сравнение с OpenSSL/GPG.
+
+Спринт 8 (пункт 5): QA — проведён аудит безопасности (QA-1/QA-2, `scripts/security_audit.py`, чек-лист в `SECURITY.md`), зависимости зафиксированы (`pycryptodome==4.7.0`, `setuptools==80.9.0`, `coverage==7.18.0`, опционально `nistrng==1.2.3`/`numpy==2.5.5`/`scipy==1.18.1`), добавлены `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`; 332 теста OK (2 пропуска), покрытие `src/` 100%.

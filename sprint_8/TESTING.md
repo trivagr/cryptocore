@@ -43,7 +43,7 @@ python sprint_8/tests/run_tests.py -v
 ### Инструмент и данные
 
 - **Реализация:** Python-пакет [`nistrng`](https://pypi.org/project/nistrng/) 1.2.3 — набор из 15 тестов NIST SP 800-22 Rev. 1a (`SP800_22R1A_BATTERY`).
-- **Установка:** `pip install nistrng` (пакет тестовый, в `requirements.txt` не входит).
+- **Установка:** `pip install -r requirements-nist.txt` (пакет тестовый: `nistrng==1.2.3`, `numpy==2.5.5`, `scipy==1.18.1` для Python 3.12+; в runtime `requirements.txt` не входит).
 - **Данные:** 1 МиБ = `1 048 576` байт = `8 388 608` бит, сгенерированы `src.csprng.generate_random_bytes` (через `os.urandom`) порциями по 64 КБ.
 - **Файл данных:** `nist_test_data.bin` (в `.gitignore` через `*.bin`).
 
@@ -300,7 +300,7 @@ python -m sprint_8.scripts.benchmark_kdf --iterations 10000 100000 1000000
 ### Покрытие модульными тестами (TEST-1)
 
 ```powershell
-pip install coverage
+pip install -r requirements-dev.txt
 python -m coverage run --branch --source=sprint_8/src sprint_8/tests/run_tests.py -q
 python -m coverage report -m
 ```

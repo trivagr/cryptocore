@@ -32,8 +32,8 @@ CryptoCore — консольная утилита для:
 - **Python 3.10** или новее;
 - **pip**;
 - ОС: Windows, Linux, macOS;
-- обязательная зависимость: `pycryptodome>=3.20` (примитив AES-ECB; режимы, padding, GCM/GHASH, хеши, HMAC, PBKDF2 реализованы в проекте);
-- необязательно: **OpenSSL** — для проверки совместимости и ручных сравнений; **nistrng** — только для статистических тестов NIST SP 800-22; **coverage** — для замера покрытия тестов.
+- обязательная зависимость: `pycryptodome==4.7.0` (примитив AES-ECB; режимы, padding, GCM/GHASH, хеши, HMAC, PBKDF2 реализованы в проекте);
+- необязательно: **OpenSSL** — для проверки совместимости и ручных сравнений; **nistrng==1.2.3** (с `numpy==2.5.5`, `scipy==1.18.1`, Python 3.12+) — только для статистических тестов NIST SP 800-22 (`requirements-nist.txt`); **coverage==7.18.0** — для замера покрытия тестов (`requirements-dev.txt`).
 
 ### Windows (PowerShell)
 
